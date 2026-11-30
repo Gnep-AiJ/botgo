@@ -14,6 +14,11 @@ export const MODEL_SEEDS = [
 ].map(([id,name,input,cached,write,output]) => ({id,name,price:{input,cached,write,output,longThreshold:272000,longInput:2,longOutput:1.5,source:'https://developers.openai.com/api/docs/pricing',date:id==='gpt-6-sol'||id==='gpt-6-luna'?'2026-09-22':'2026-09-12',tier:'default'}}));
 
 export const AUTO_REVIEW_MODEL_ID = 'codex-auto-review';
+// Abandoned holds are swept on this cron; it must stay listed in wrangler.jsonc.
+export const HOLD_SWEEP_CRON = '*/5 * * * *';
+// Admission estimate for output when the balance cannot cover the worst case.
+const ESTIMATE_OUTPUT_TOKENS = 8192;
+const yuan = micros => '¥'+(Math.max(0,Math.floor(micros/10000))/100).toFixed(2);
 export const AUTO_REVIEW_BILLING_MODEL_ID = 'gpt-5.6-luna';
 
 export const reply = (body,status=200) => body?.error?requestError(body.error,status,body.code||'REQUEST_REJECTED'):Response.json(body,{status,headers:{'cache-control':'no-store'}});
@@ -137,7 +142,7 @@ function retryableUpstreamStatus(status) {
   return status===408 || status===429 || status===504 || status>=500;
 }
 export async function releaseExpiredRequests(env,accountId=null) {
-  const expired=env.DB.prepare(`UPDATE metered_requests SET state='refunded',cost_micros=0,review_reason='abandoned',review_required=0 WHERE state='reserved' AND created_at<datetime('now','-10 minutes')${accountId?' AND account_id=?':''}`);
+  const expired=env.DB.prepare(`UPDATE metered_requests SET state='refunded',cost_micros=0,review_reason='abandoned',review_required=0 WHERE state='reserved' AND created_at<datetime('now','-5 minutes')${accountId?' AND account_id=?':''}`);
   await env.DB.batch([
     env.DB.prepare("UPDATE upstream_leases SET state='released',released_at=CURRENT_TIMESTAMP WHERE state='active' AND expires_at<=CURRENT_TIMESTAMP"),
     accountId?expired.bind(accountId):expired
@@ -208,7 +213,17 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   const contextLimit=native?(nativeModel?.limit?.context||128000):Number.MAX_SAFE_INTEGER;
   // The web handler has already bounded the dimensions of each visual frame.
   const inputBound=binaryInput?contextLimit:Math.min(textBytes+4096+webImages.length*4096,contextLimit);
-  const reserved=costMicros({input_tokens:inputBound,output_tokens:maxOutput},{...snapshot,price:{...price,input:Math.max(price.input,price.write)}});
+  const holdSnapshot={...snapshot,price:{...price,input:Math.max(price.input,price.write)}};
+  const worstCase=costMicros({input_tokens:inputBound,output_tokens:maxOutput},holdSnapshot);
+  // The worst case (full context for binary input, full output limit) is held
+  // whenever the balance allows it. A smaller balance is not locked out: it is
+  // admitted on a realistic estimate and holds at most a quarter of what is
+  // available, so parallel agent requests still fit. Settlement always charges
+  // actual usage up to the balance, independent of the hold.
+  const estimate=Math.min(worstCase,costMicros({input_tokens:binaryInput?Math.min(textBytes+4096,contextLimit):inputBound,output_tokens:Math.min(maxOutput,ESTIMATE_OUTPUT_TOKENS)},holdSnapshot));
+  const funds=await env.DB.prepare('SELECT credit_balance*10000+credit_remainder_micros-billing_reserved_micros AS available,status,billing_blocked FROM accounts WHERE id=?').bind(accountId).first();
+  const available=Math.max(0,Number(funds?.available)||0);
+  const reserved=Math.min(worstCase,Math.max(estimate,Math.floor(available/4)));
   const retryKey=request.headers.get('idempotency-key');
   if(retryKey&&!/^[a-zA-Z0-9_-]{16,128}$/.test(retryKey))return reply({error:'请求标识无效。'},400);
   const id=retryKey?`${accountId}:${channel}:${retryKey}`:crypto.randomUUID();
@@ -216,7 +231,10 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   catch(error){
     const message=String(error);
     if(message.includes('UNIQUE'))return requestError('该请求已受理，请勿重复提交。',409,'REQUEST_EXISTS',false,id);
-    if(message.includes('BILLING_INSUFFICIENT'))return requestError('余额不足或账户受限，请查看账户。',402,'BILLING_UNAVAILABLE',false,id);
+    if(message.includes('BILLING_INSUFFICIENT')){
+      const restricted=funds&&(funds.status!=='active'||funds.billing_blocked);
+      return requestError(restricted?'账户受限，请联系客服。':`余额不足：可用余额 ${yuan(available)}，本次请求至少需要 ${yuan(estimate+9999)}。进行中的请求结束后占用会自动释放。`,402,'BILLING_UNAVAILABLE',false,id);
+    }
     if(message.includes('AGENT_CONCURRENCY_LIMIT'))return requestError('运行中的请求较多，正在等待空闲。',429,'AGENT_CONCURRENCY_LIMIT',true,id);
     throw error;
   }
@@ -326,7 +344,8 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
       const search=searchUsage(result);
       const state=await settle(env,id,search?{...result.usage,tool_usage:{web_search:search}}:result.usage,snapshot);
       if(state!=='completed'){if(history)await history.finish(userCancelled?'stopped':'failed');return requestError('回答未完整返回，请稍后重试。',502,'INVALID_RESPONSE',false,id);}
-      if(history)await history.result(result);
+      // Already charged: a persistence failure must not be reported as free.
+      if(history)try{await history.result(result);}catch{await history.finish?.('failed').catch(()=>{});return requestError('回答已生成并按实际用量计费，但保存失败，请刷新对话查看。',500,'HISTORY_SAVE_FAILED',false,id);}
       return new Response(bytes,{headers});
     } catch {const stopped=request.signal.aborted||userCancelled;await settle(env,id,null,snapshot,'refunded',!stopped,stopped?'client_cancelled':'invalid_response');if(history)await history.finish(stopped?'stopped':'failed');return requestError(stopped?'请求已停止。':'上游响应异常，本次未扣费。',stopped?499:502,stopped?'CANCELLED':'INVALID_RESPONSE',false,id);}
     finally {finish('json_finished');await releaseUpstreamLease(env,id,selected.profileId);}

@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat", "nodejs_compat_do_not_populate_process_env"],
   "workers_dev": false,
   "ai": { "binding": "AI" },
-  "triggers": { "crons": ["17 * * * *", "23 3 * * *"] },
+  "triggers": { "crons": ["*/5 * * * *", "17 * * * *", "23 3 * * *"] },
   "d1_databases": [
     {
       "binding": "DB",
