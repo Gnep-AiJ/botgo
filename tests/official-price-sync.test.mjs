@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { parseOpenAIModelMarkdown, parseClaudeModelMarkdown, parseGrokModelMarkdown, fetchClaudeModel, fetchGrokModel, supportsOfficialSync, verifiedOfficialModel, refreshCachedOfficialPrices, syncActiveOfficialPrices, PRICE_AI_MODEL } from '../worker/src/official-price-sync.js';
+import { parseOpenAIModelMarkdown, parseClaudeModelMarkdown, parseGrokModelMarkdown, parseGeminiPricingMarkdown, fetchClaudeModel, fetchGrokModel, fetchGeminiModel, supportsOfficialSync, verifiedOfficialModel, refreshCachedOfficialPrices, syncActiveOfficialPrices, PRICE_AI_MODEL } from '../worker/src/official-price-sync.js';
 import { officialModel } from '../worker/src/official-pricing.js';
 import { costMicros } from '../worker/src/metering.js';
 
@@ -223,4 +223,140 @@ const activeManual = await syncActiveOfficialPrices(env, { fetcher: async () => 
 assert.equal(activeManual.checked, 1);
 assert.equal(activeManual.updated, 1);
 assert.equal(JSON.parse(db.prepare("SELECT price_json FROM model_catalog WHERE id='gpt-6-test'").get().price_json).output, 11);
+// Gemini official pricing parser: flat, date-scheduled, tiered >200k, cross-reference isolation and docCache reuse.
+const geminiDoc = `## Gemini 4 Carbon  {% id="gemini-4-carbon" %}
+*[\`gemini-4-carbon\`](/docs/models/gemini-4-carbon)*
+{% hr /%}
+{% tabs %}
+  {% tab title="Standard" %}
+  {% table %}
+  * Feature
+  * Free Tier
+  * Paid Tier, per 1M tokens in USD
+  ---
+  * Input price
+  * Not available
+  * $4.00
+  ---
+  * Output price (including thinking tokens)
+  * Not available
+  * $20.00
+  ---
+  * Context caching price
+  * Not available
+  * $0.20
+  Implicit caching only.
+  {% /table %}
+  {% /tab %}
+{% /tabs %}
+
+## Gemini 4 Argon  {% id="gemini-4-argon" %}
+*[\`gemini-4-argon\`](/docs/models/gemini-4-argon)*
+{% hr /%}
+Routes to \`gemini-4-carbon\` after deprecation.
+{% tabs %}
+  {% tab title="Standard" %}
+  {% table %}
+  * Feature
+  * Free Tier
+  * Paid Tier, per 1M tokens in USD
+  ---
+  * Input price
+  * Not available
+  * $4.00
+  ---
+  * Output price (including thinking tokens)
+  * Not available
+  * $20.00
+  ---
+  * Context caching price
+  * Not available
+  * $0.20
+  {% /table %}
+  {% /tab %}
+{% /tabs %}
+
+## Gemini 3.8 Flash  {% id="gemini-3.8-flash" %}
+*[\`gemini-3.8-flash\`](/docs/models/gemini-3.8-flash)*
+{% hr /%}
+{% tabs %}
+  {% tab title="Standard" %}
+  {% table %}
+  * Feature
+  * Free Tier
+  * Paid Tier, per 1M tokens in USD
+  ---
+  * Input price
+  * Free of charge
+  * $0.75 through December 31, 2026.
+  $1.50 starting January 1, 2027.
+  ---
+  * Output price (including thinking tokens)
+  * Free of charge
+  * $3.75 through December 31, 2026.
+  $7.50 starting January 1, 2027.
+  ---
+  * Context caching price
+  * Free of charge
+  * $0.075 through December 31, 2026.
+  $0.15 starting January 1, 2027.
+  {% /table %}
+  {% /tab %}
+{% /tabs %}
+
+## Gemini 3.1 Pro Preview  {% id="gemini-3.1-pro-preview" %}
+*[\`gemini-3.1-pro-preview\`](/docs/models/gemini-3.1-pro-preview)*
+{% hr /%}
+{% tabs %}
+  {% tab title="Standard" %}
+  {% table %}
+  * Feature
+  * Free Tier
+  * Paid Tier, per 1M tokens in USD
+  ---
+  * Input price
+  * Not available
+  * $2.00, prompts <= 200k tokens
+  $4.00, prompts > 200k tokens
+  ---
+  * Output price (including thinking tokens)
+  * Not available
+  * $12.00, prompts <= 200k tokens
+  $18.00, prompts > 200k
+  ---
+  * Context caching price
+  * Not available
+  * $0.20, prompts <= 200k tokens
+  $0.40, prompts > 200k
+  {% /table %}
+  {% /tab %}
+{% /tabs %}
+`;
+assert.equal(supportsOfficialSync('gemini-4-carbon'), true);
+assert.equal(supportsOfficialSync('gemini-3.8-flash-tts'), false);
+assert.equal(supportsOfficialSync('gemini-nano-banana-2.1'), false);
+const carbon = parseGeminiPricingMarkdown(geminiDoc, 'gemini-4-carbon', '2026-12-05');
+assert.equal(carbon.provider, 'Google');
+assert.equal(carbon.price.input, 4);
+assert.equal(carbon.price.cached, 0.2);
+assert.equal(carbon.price.output, 20);
+assert.deepEqual(carbon.modalities, { input: ['text', 'image'], output: ['text'] });
+const flash2026 = parseGeminiPricingMarkdown(geminiDoc, 'gemini-3.8-flash', '2026-12-05');
+assert.equal(flash2026.price.input, 0.75);
+assert.equal(flash2026.price.output, 3.75);
+const flash2027 = parseGeminiPricingMarkdown(geminiDoc, 'gemini-3.8-flash', '2027-01-01');
+assert.equal(flash2027.price.input, 1.5);
+assert.equal(flash2027.price.cached, 0.15);
+assert.equal(flash2027.price.output, 7.5);
+const geminiPro = parseGeminiPricingMarkdown(geminiDoc, 'gemini-3.1-pro-preview', '2026-12-05');
+assert.equal(geminiPro.price.longThreshold, 200000);
+assert.equal(geminiPro.price.longInput, 2);
+assert.equal(geminiPro.price.longOutput, 1.5);
+assert.equal(parseGeminiPricingMarkdown(geminiDoc, 'gemini-4-missing', '2026-12-05'), null);
+let geminiFetches = 0;
+const geminiCache = new Map();
+const geminiFetcher = async url => { geminiFetches++; assert.equal(url, 'https://aistudio.google.com/docs/pricing.md'); return new Response(geminiDoc); };
+assert.equal((await fetchGeminiModel('gemini-4-carbon', geminiFetcher, geminiCache)).price.output, 20);
+assert.equal((await fetchGeminiModel('gemini-3.1-pro-preview', geminiFetcher, geminiCache)).price.input, 2);
+assert.equal(geminiFetches, 1, 'docCache shares a single Gemini pricing fetch across models');
 console.log('Official price sync: exact-ID parsing, fail-closed rules, Workers AI fallback, priority refresh and published-price sync passed');

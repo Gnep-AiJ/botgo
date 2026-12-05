@@ -10,6 +10,8 @@ sql.exec("INSERT INTO accounts(id,email,password_hash,credit_balance) VALUES('te
 const snapshot={model:'gpt-5.6-sol',price:MODEL_SEEDS[0].price,multiplierPpm:300000,usdCnyPpm:7000000};
 assert.equal(costMicros({input_tokens:1000,output_tokens:100},snapshot),12600);
 assert.equal(costMicros({input_tokens:1000,output_tokens:100,input_tokens_details:{cached_tokens:400,cache_write_tokens:100},output_tokens_details:{reasoning_tokens:90}},snapshot),9786);
+assert.equal(normalizedUsage({prompt_tokens:1000,completion_tokens:100,prompt_tokens_details:{cached_tokens:400},cache_creation_input_tokens:100}).write,100,'Anthropic cache_creation_input_tokens fallback is metered');
+assert.equal(normalizedUsage({prompt_tokens:1000,completion_tokens:100,prompt_tokens_details:{cached_tokens:400,cache_creation_input_tokens:150}}).write,150,'nested cache_creation_input_tokens is metered');
 assert.equal(costMicros({input_tokens:1,output_tokens:0},snapshot),9);
 assert.equal(costMicros({input_tokens:272001,output_tokens:2},snapshot),4569743);
 for(const usage of [null,{}, {input_tokens:-1,output_tokens:1},{input_tokens:1,output_tokens:1,input_tokens_details:{cached_tokens:2}}])assert.throws(()=>normalizedUsage(usage));

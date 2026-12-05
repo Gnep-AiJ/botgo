@@ -1,10 +1,13 @@
 import { officialCatalogModel } from './official-pricing.js';
 
 const DOC_ORIGIN = 'https://developers.openai.com';
+const GEMINI_PRICING_URL = 'https://aistudio.google.com/docs/pricing';
 const MODEL_ID = /^gpt-[a-z0-9][a-z0-9._-]{0,123}$/;
 const CLAUDE_ID = /^claude-([a-z]+-\d+(?:-\d+)?)(?:-\d{8})?$/;
 const GROK_ID = /^grok-[a-z0-9][a-z0-9._-]{0,122}$/;
-export function supportsOfficialSync(id) { return MODEL_ID.test(id) || CLAUDE_ID.test(id) || GROK_ID.test(id); }
+const GEMINI_ID = /^gemini-[a-z0-9][a-z0-9._-]{0,120}$/;
+const GEMINI_NON_CHAT = /(?:^|-)(?:live|tts|image|transcribe|embedding|robotics|audio|nano-banana|omni|decision)(?:-|$)/i;
+export function supportsOfficialSync(id) { return MODEL_ID.test(id) || CLAUDE_ID.test(id) || GROK_ID.test(id) || (GEMINI_ID.test(id) && !GEMINI_NON_CHAT.test(id)); }
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ACTIVE_TTL_MS = 6 * 60 * 60 * 1000;
 export const PRICE_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
@@ -208,6 +211,92 @@ export async function fetchGrokModel(id, fetcher = fetch) {
   return parseGrokModelMarkdown(await boundedText(response,32768),id);
 }
 
+function parseGeminiPaidCell(raw, date) {
+  const text = String(raw || '').replace(/\r/g, '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  const dated = /\$(\d+(?:\.\d+)?)\s+through\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})[\s\S]*?\$(\d+(?:\.\d+)?)\s+starting\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i.exec(text);
+  if (dated) {
+    const nowMs = Date.parse(date + 'T00:00:00Z'), startMs = Date.parse(dated[4] + ' UTC');
+    if (!Number.isFinite(nowMs) || !Number.isFinite(startMs)) return null;
+    const base = Number(nowMs >= startMs ? dated[3] : dated[1]);
+    return positive(base) ? { base, longThreshold: 10000000, longRate: base } : null;
+  }
+  const tiered = /\$(\d+(?:\.\d+)?)\s*,\s*prompts\s*<=\s*(\d+)k\s*tokens[\s\S]*?\$(\d+(?:\.\d+)?)\s*,\s*prompts\s*>\s*(\d+)k/i.exec(text);
+  if (tiered && tiered[2] === tiered[4]) {
+    const base = Number(tiered[1]), longRate = Number(tiered[3]), longThreshold = Number(tiered[2]) * 1000;
+    if (!positive(base) || !positive(longRate) || longRate < base || !Number.isSafeInteger(longThreshold) || longThreshold < 1000) return null;
+    return { base, longThreshold, longRate };
+  }
+  if (/prompts\s*(?:<=|>)|\bthrough\b|\bstarting\b/i.test(text)) return null;
+  const flat = /^\$(\d+(?:\.\d+)?)\b/.exec(text);
+  if (!flat) return null;
+  const base = Number(flat[1]);
+  return nonNegative(base) ? { base, longThreshold: 10000000, longRate: base } : null;
+}
+
+export function parseGeminiPricingMarkdown(markdown, id, date = new Date().toISOString().slice(0, 10)) {
+  if (!GEMINI_ID.test(id) || GEMINI_NON_CHAT.test(id) || typeof markdown !== 'string' || markdown.length > 512000) return null;
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const sections = normalized.split(/(?=^## )/m).filter(s => s.startsWith('## '));
+  const idToken = '`' + id + '`';
+  const matched = sections.filter(sec => {
+    const hrAt = sec.indexOf('{% hr /%}');
+    const tabsAt = sec.indexOf('{% tabs %}');
+    const cut = hrAt > 0 ? hrAt : tabsAt > 0 ? tabsAt : 600;
+    return sec.slice(0, cut).includes(idToken);
+  });
+  if (matched.length !== 1) return null;
+  const section = matched[0];
+  const headingLine = /^## ([^\n]+)/.exec(section)?.[1] || '';
+  const anchor = /\{%\s*id="([^"]+)"\s*%\}/.exec(headingLine)?.[1] || id;
+  const name = headingLine.replace(/\{%[\s\S]*?%\}/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim().slice(0, 128);
+  const stdMatch = /\{%\s*tab\s+title="Standard"\s*%\}([\s\S]*?)\{%\s*\/tab\s*%\}/.exec(section);
+  if (!name || !stdMatch) return null;
+  const tableMatch = /\{%\s*table\s*%\}([\s\S]*?)\{%\s*\/table\s*%\}/.exec(stdMatch[1]);
+  if (!tableMatch) return null;
+  const rows = tableMatch[1].split(/\n\s*---\s*\n/).map(block => {
+    const cols = [];
+    for (const part of block.split(/\n\s*\* /)) {
+      const cleaned = part.replace(/^\s*\* /, '').trim();
+      if (cleaned) cols.push(cleaned);
+    }
+    return cols;
+  }).filter(cols => cols.length >= 3);
+  const findPaid = prefix => {
+    const hits = rows.filter(cols => cols[0].toLowerCase().startsWith(prefix.toLowerCase()));
+    return hits.length === 1 ? hits[0][2] : null;
+  };
+  const inputRaw = findPaid('Input price'), outputRaw = findPaid('Output price'), cacheRaw = findPaid('Context caching price');
+  const input = parseGeminiPaidCell(inputRaw, date), output = parseGeminiPaidCell(outputRaw, date);
+  if (!input || !output || !positive(input.base) || !positive(output.base)) return null;
+  const cached = cacheRaw ? parseGeminiPaidCell(cacheRaw, date) : { base: 0, longThreshold: input.longThreshold, longRate: 0 };
+  if (!cached || !nonNegative(cached.base)) return null;
+  if (input.longThreshold !== output.longThreshold) return null;
+  const longThreshold = input.longThreshold;
+  const longInput = longThreshold < 10000000 ? input.longRate / input.base : 1;
+  const longOutput = longThreshold < 10000000 ? output.longRate / output.base : 1;
+  if (longThreshold < 10000000 && cached.base > 0 && cached.longThreshold === longThreshold && Math.abs(cached.longRate / cached.base - longInput) > 1e-6) return null;
+  const known = officialCatalogModel(id);
+  const limit = known?.limit || { context: 1048576, output: 65536 };
+  return {
+    id, name, provider: 'Google', agent: true, reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] }, limit,
+    price: { tier: 'default', input: input.base, cached: cached.base, write: 0, output: output.base, longThreshold, longInput, longOutput, source: `${GEMINI_PRICING_URL}#${anchor}`, date }
+  };
+}
+
+export async function fetchGeminiModel(id, fetcher = fetch, docCache = null) {
+  if (!GEMINI_ID.test(id) || GEMINI_NON_CHAT.test(id)) return null;
+  let markdown = docCache?.get(GEMINI_PRICING_URL);
+  if (markdown === undefined) {
+    const response = await fetcher(`${GEMINI_PRICING_URL}.md`, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { accept: 'text/plain, text/markdown' } });
+    if (response.status !== 200) { await response.body?.cancel(); docCache?.set(GEMINI_PRICING_URL, null); return null; }
+    markdown = await boundedText(response, 512000);
+    docCache?.set(GEMINI_PRICING_URL, markdown);
+  }
+  return markdown ? parseGeminiPricingMarkdown(markdown, id) : null;
+}
+
 function recent(timestamp, maximumAgeMs) {
   const time = Date.parse((timestamp || '').replace(' ', 'T') + 'Z');
   return Number.isFinite(time) && time <= Date.now() && Date.now() - time < maximumAgeMs;
@@ -273,7 +362,7 @@ export async function extractOfficialModelWithAI(env, markdown, expectedId, { so
   }
 }
 
-async function fetchOfficialWithFallback(env, id, fetcher = fetch) {
+async function fetchOfficialWithFallback(env, id, fetcher = fetch, docCache = null) {
   if (CLAUDE_ID.test(id)) {
     const match = CLAUDE_ID.exec(id);
     const source = `https://platform.claude.com/docs/en/models/${match[1]}/overview`;
@@ -288,6 +377,20 @@ async function fetchOfficialWithFallback(env, id, fetcher = fetch) {
     if (response.status !== 200) { await response.body?.cancel(); return null; }
     const markdown = await boundedText(response, 65536);
     return parseGrokModelMarkdown(markdown, id) || await extractOfficialModelWithAI(env, markdown, id, { source, provider: 'xAI' });
+  }
+  if (GEMINI_ID.test(id) && !GEMINI_NON_CHAT.test(id)) {
+    let markdown = docCache?.get(GEMINI_PRICING_URL);
+    if (markdown === undefined) {
+      const response = await fetcher(`${GEMINI_PRICING_URL}.md`, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { accept: 'text/plain, text/markdown' } });
+      if (response.status !== 200) { await response.body?.cancel(); docCache?.set(GEMINI_PRICING_URL, null); return null; }
+      markdown = await boundedText(response, 512000);
+      docCache?.set(GEMINI_PRICING_URL, markdown);
+    }
+    if (!markdown) return null;
+    const parsed = parseGeminiPricingMarkdown(markdown, id);
+    if (parsed) return parsed;
+    const section = markdown.replace(/\r\n/g, '\n').split(/(?=^## )/m).find(s => { const hr = s.indexOf('{% hr /%}'); return (hr > 0 ? s.slice(0, hr) : s.slice(0, 600)).includes('`' + id + '`'); });
+    return section ? await extractOfficialModelWithAI(env, section, id, { source: `${GEMINI_PRICING_URL}#${id}`, provider: 'Google' }) : null;
   }
   if (MODEL_ID.test(id)) {
     const source = `${DOC_ORIGIN}/api/docs/models/${id}`;
@@ -325,7 +428,7 @@ async function updatePublishedPrices(env, model) {
   }
 }
 
-export async function verifiedOfficialModel(env, id, { force = false, fetcher = fetch, verification } = {}) {
+export async function verifiedOfficialModel(env, id, { force = false, fetcher = fetch, verification, docCache = null } = {}) {
   const state = (status, checkedAt = null) => { if (verification) Object.assign(verification, {status, checkedAt}); };
   const known = officialCatalogModel(id);
   if (!supportsOfficialSync(id)) { state(known ? 'pinned' : 'unverified'); return known; }
@@ -333,7 +436,7 @@ export async function verifiedOfficialModel(env, id, { force = false, fetcher = 
   if (!force && recent(cached?.fetched_at, DAY_MS)) { state('cached', cached.fetched_at); return JSON.parse(cached.model_json); }
   if (!force && known && !cached) { state('pinned'); return known; }
   let verified = null;
-  try { verified = await fetchOfficialWithFallback(env, id, fetcher); } catch { /* Retain the last verified price. */ }
+  try { verified = await fetchOfficialWithFallback(env, id, fetcher, docCache); } catch { /* Retain the last verified price. */ }
   if (!verified) {
     const fallback = cached && recent(cached.fetched_at, 7 * DAY_MS) ? JSON.parse(cached.model_json) : known;
     state(fallback ? 'retained' : 'unverified', cached?.fetched_at || null);
@@ -366,10 +469,11 @@ export async function refreshCachedOfficialPrices(env, { now = Date.now(), fetch
   }
   const rows = [...activeDue, ...inactiveDue].slice(0, 8);
   if (!rows.length) return { checked: 0, updated: 0 };
+  const docCache = new Map();
   let updated = 0;
   for (const row of rows) {
     let after;
-    try { after = await verifiedOfficialModel(env, row.model_id, { force: true, fetcher }); } catch { continue; }
+    try { after = await verifiedOfficialModel(env, row.model_id, { force: true, fetcher, docCache }); } catch { continue; }
     const before = row.model_json ? JSON.parse(row.model_json) : officialCatalogModel(row.model_id);
     if (after && (!before || priceFields(after) !== priceFields(before))) updated++;
   }
@@ -381,12 +485,13 @@ export async function syncActiveOfficialPrices(env, { fetcher = fetch } = {}) {
     UNION SELECT billing_model_id AS model_id FROM image_model_routes WHERE enabled=1 ORDER BY model_id LIMIT 20`).all()).results || [];
   const ids = [...new Set(publishedRows.map(r => r.model_id).filter(supportsOfficialSync))];
   const models = [];
+  const docCache = new Map();
   let updated = 0;
   for (const id of ids) {
     const beforeRow = await env.DB.prepare('SELECT model_json FROM official_model_cache WHERE model_id=?').bind(id).first();
     const before = beforeRow ? JSON.parse(beforeRow.model_json) : officialCatalogModel(id);
     const verification = {};
-    const after = await verifiedOfficialModel(env, id, { force: true, fetcher, verification });
+    const after = await verifiedOfficialModel(env, id, { force: true, fetcher, verification, docCache });
     const changed = Boolean(after && (!before || priceFields(after) !== priceFields(before)));
     if (changed) updated++;
     models.push({ id, status: verification.status, changed, parser: (after?.price || after?.imagePrice)?.parser || 'deterministic', date: (after?.price || after?.imagePrice)?.date || null });

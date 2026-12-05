@@ -44,9 +44,11 @@ try{
   assert.equal(db.prepare('SELECT enabled FROM model_catalog WHERE id=?').get(initial.id).enabled,1,'a failed probe cannot disable a published model');
   globalThis.fetch=async()=>new Response('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"botgo_probe","arguments":"{\\"value\\":\\"OK\\"}"}}]}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',{headers:{'content-type':'text/event-stream'}});
   const tested=await (await call('POST',`/admin/model-services/${initial.id}/test`)).json();assert.equal(tested.ok,true);
-  globalThis.fetch=async(url)=>url.endsWith('/models')?Response.json({data:[{id:'gpt-5.6-sol'},{id:'gpt-5.6-terra'},{id:'gpt-6-sol'},{id:'gpt-6-luna'},{id:'claude-sonnet-5'},{id:'grok-4.6'},{id:'gpt-image-2'},{id:'gpt-image-2.5-flare'},{id:'gpt-image-2-exact'},{id:'custom-alias'}]}):new Response('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"botgo_probe","arguments":"{\\"value\\":\\"OK\\"}"}}]}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',{headers:{'content-type':'text/event-stream'}});
+  globalThis.fetch=async(url)=>url.endsWith('/models')?Response.json({data:[{id:'gpt-5.6-sol'},{id:'gpt-5.6-terra'},{id:'gpt-6-sol'},{id:'gpt-6-luna'},{id:'claude-sonnet-5'},{id:'gemini-4-neon'},{id:'grok-4.6'},{id:'gpt-image-2'},{id:'gpt-image-2.5-flare'},{id:'gpt-image-2-exact'},{id:'custom-alias'}]}):new Response('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"botgo_probe","arguments":"{\\"value\\":\\"OK\\"}"}}]}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',{headers:{'content-type':'text/event-stream'}});
   const available=await (await handleModelServicesAdmin(new Request(`https://botgo.invalid/admin/model-services/available?profileId=${profileId}`),env,'/admin/model-services/available',{id:'admin'},async()=>{})).json();
-  assert.deepEqual(available.models.map(item=>item.id),['gpt-5.6-sol','gpt-5.6-terra','gpt-6-sol','gpt-6-luna','claude-sonnet-5','grok-4.6','gpt-image-2','gpt-image-2.5-flare','gpt-image-2-exact']);
+  assert.deepEqual(available.models.map(item=>item.id),['gpt-5.6-sol','gpt-5.6-terra','gpt-6-sol','gpt-6-luna','claude-sonnet-5','gemini-4-neon','grok-4.6','gpt-image-2','gpt-image-2.5-flare','gpt-image-2-exact']);
+  assert.equal(available.models.find(item=>item.id==='gemini-4-neon').official.provider,'Google');
+  assert.equal(available.models.find(item=>item.id==='gemini-4-neon').official.price.output,15);
   assert.equal(available.models.find(item=>item.id==='gpt-6-sol').official.price.input,2);
   assert.equal(available.models.find(item=>item.id==='gpt-6-luna').official.price.output,.5);
   assert.equal(available.models.find(item=>item.id==='gpt-image-2').official,null,'image generation models are not agent models');
@@ -111,6 +113,37 @@ try{
   assert.equal(failedImport.ok,false);
   assert.equal(failedImport.upstreamCode,'model_not_found');
   assert.equal(db.prepare("SELECT enabled FROM model_catalog WHERE id='gpt-5.6-terra'").get().enabled,1,'a failed re-test must not unpublish the active model');
+  // Auto protocol picks chat first for Gemini/Claude (with Gemini-safe tool schema) and responses first for GPT/Grok (falling back on error).
+  const geminiProbeUrls=[];
+  globalThis.fetch=async(url,init)=>{
+    if(url.startsWith('https://aistudio.google.com/'))return new Response(null,{status:503});
+    geminiProbeUrls.push(url);
+    const body=JSON.parse(init.body);
+    if(body.tools){
+      assert.equal(body.tool_choice,'auto','Gemini probe must not force tool_choice');
+      assert.equal(body.max_completion_tokens,1024,'Gemini probe gives headroom for thinking tokens');
+      assert.equal(body.tools[0].function.strict,undefined,'Gemini probe must omit strict tool schema');
+      return new Response('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_g1","function":{"name":"botgo_probe","arguments":"{\\"value\\":\\"OK\\"}"}}]}}]}\n\ndata: {"usage":{"prompt_tokens":12,"completion_tokens":20}}\n\n',{headers:{'content-type':'text/event-stream'}});
+    }
+    return new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: {"usage":{"prompt_tokens":20,"completion_tokens":4}}\n\n',{headers:{'content-type':'text/event-stream'}});
+  };
+  const geminiAuto=await (await call('POST','/admin/model-services/import',{profileId,modelId:'gemini-4-neon',protocol:'auto'})).json();
+  assert.equal(geminiAuto.ok,true);assert.equal(geminiAuto.protocol,'chat');
+  assert.ok(geminiProbeUrls.every(u=>u.endsWith('/chat/completions')),'Gemini auto protocol tries chat first');
+  assert.equal(db.prepare("SELECT protocol FROM agent_model_routes WHERE model_id='gemini-4-neon'").get().protocol,'chat');
+  const gptAutoUrls=[];
+  globalThis.fetch=async(url,init)=>{
+    if(url.startsWith('https://developers.openai.com/'))return new Response(null,{status:503});
+    gptAutoUrls.push(url);
+    if(url.endsWith('/responses'))return new Response(JSON.stringify({error:{code:'unsupported_endpoint'}}),{status:404});
+    const body=JSON.parse(init.body);
+    return new Response(body.tools?'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_f1","function":{"name":"botgo_probe","arguments":"{\\"value\\":\\"OK\\"}"}}]}}]}\n\ndata: {"usage":{"prompt_tokens":10,"completion_tokens":10}}\n\n':'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: {"usage":{"prompt_tokens":10,"completion_tokens":4}}\n\n',{headers:{'content-type':'text/event-stream'}});
+  };
+  const gptFallback=await (await call('POST','/admin/model-services/import',{profileId,modelId:'gpt-6-luna',protocol:'auto'})).json();
+  assert.equal(gptFallback.ok,true);assert.equal(gptFallback.protocol,'chat','GPT auto protocol falls back to chat if responses fails');
+  assert.ok(gptAutoUrls[0].endsWith('/responses')&&gptAutoUrls[1].endsWith('/chat/completions'));
+  assert.equal((await call('DELETE','/admin/model-services/gemini-4-neon')).status,200);
+  assert.equal((await call('DELETE','/admin/model-services/gpt-6-luna')).status,200);
   const sonnetDoc=fs.readFileSync('tests/fixtures/official-pricing/claude-sonnet-5-5.md','utf8');
   let probeCalls=0;
   globalThis.fetch=async(url,init)=>{

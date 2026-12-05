@@ -201,16 +201,18 @@ export async function probeAgentRoute(env, route, upstreamId) {
   const upstream=await resolveProfileConfig(env,route.profile_id);
   if(!upstream)throw Error('NO_PROFILE');
   const chat=route.protocol==='chat';
-  const fn={name:'botgo_probe',description:'Return a fixed probe value.',parameters:{type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false},strict:true};
+  const gemini=/^gemini-/i.test(upstreamId);
+  const fn={name:'botgo_probe',description:'Return a fixed probe value.',parameters:{type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false},...(gemini?{}:{strict:true})};
   const prompt={role:'user',content:'Call botgo_probe with value OK; then reply OK.'};
   const tools=chat?[{type:'function',function:fn}]:[{type:'function',...fn}];
-  // New Claude releases reject forced tool_choice. A prompt-driven auto call
-  // still must produce a real native tool call, usage, and a continuation.
-  const claude=/^claude-/.test(upstreamId);
+  // Claude and Gemini thinking models reject forced tool_choice or need thinking headroom.
+  const claude=/^claude-/i.test(upstreamId);
+  const autoTool=claude||gemini;
+  const maxTokens=gemini?1024:claude?512:128;
   const invoke=body=>fetch(`${upstream.baseUrl}/${chat?'chat/completions':'responses'}`,{method:'POST',redirect:'manual',
     headers:{authorization:`Bearer ${upstream.apiKey}`,'content-type':'application/json'},signal:AbortSignal.timeout(45000),
-    body:JSON.stringify({model:upstreamId,stream:true,...(chat?{max_completion_tokens:claude?512:128,stream_options:{include_usage:true}}:{max_output_tokens:claude?512:128}),...body})}).then(readProbe);
-  const toolChoice=claude?'auto':chat?{type:'function',function:{name:fn.name}}:{type:'function',name:fn.name};
+    body:JSON.stringify({model:upstreamId,stream:true,...(chat?{max_completion_tokens:maxTokens,stream_options:{include_usage:true}}:{max_output_tokens:maxTokens}),...body})}).then(readProbe);
+  const toolChoice=autoTool?'auto':chat?{type:'function',function:{name:fn.name}}:{type:'function',name:fn.name};
   const events=await invoke(chat?{messages:[prompt],tools,tool_choice:toolChoice}:{input:[prompt],tools,tool_choice:toolChoice});
   if(chat){
     const call={id:'',type:'function',function:{name:'',arguments:''}};

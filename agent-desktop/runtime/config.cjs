@@ -12,7 +12,7 @@ function managedConfig(previous, gateway) {
       key_env: 'BOTGO_AGENT_API_KEY', transport: protocol === 'chat' ? 'chat_completions' : 'codex_responses',
       session_affinity_header: 'x-session-id', discover_models: false,
       models: Object.fromEntries(models.map(model => [model.id, {
-        name: model.name, context_length: model.limit.context, max_output_tokens: model.limit.output,
+        name: model.name, context_length: model.limit?.context || 128000, max_output_tokens: model.limit?.output || 8192,
         supports_vision: model.modalities?.input?.includes('image') || false,
         supports_reasoning: model.reasoning,
       }])),

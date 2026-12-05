@@ -50,7 +50,10 @@ export function normalizedUsage(usage) {
   const input=usage.input_tokens??usage.prompt_tokens;
   const output=usage.output_tokens??usage.completion_tokens;
   const details=usage.input_tokens_details??usage.prompt_tokens_details??{};
-  const cached=details.cached_tokens??0, write=details.cache_write_tokens??0;
+  const cached=details.cached_tokens??0;
+  const explicitWrite=details.cache_write_tokens??details.cache_creation_input_tokens;
+  const fallbackWrite=explicitWrite===undefined&&Number.isSafeInteger(usage.cache_creation_input_tokens)&&usage.cache_creation_input_tokens>=0&&cached+usage.cache_creation_input_tokens<=input?usage.cache_creation_input_tokens:0;
+  const write=explicitWrite??fallbackWrite;
   if (![input,output,cached,write].every(n=>Number.isSafeInteger(n)&&n>=0) || cached+write>input) throw new Error('INVALID_USAGE');
   return {input,output,cached,write};
 }
@@ -254,7 +257,7 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
     }
     if(nativeWebSearch){payload.tools=[{type:'web_search',search_context_size:'low'}];payload.tool_choice='auto';payload.include=['web_search_call.action.sources'];}
     else if(desktopAutoWebSearch&&supportsWebSearch(candidate,agentRoute)){payload.tools=[...(payload.tools||[]),{type:'web_search',search_context_size:'low'}];}
-    if(imageTool){payload.tools=[...(payload.tools||[]),chat?{type:'function',function:imageTool}:{type:'function',...imageTool}];payload.tool_choice='auto';payload.parallel_tool_calls=false;}
+    if(imageTool){const isGemini=/^gemini-/i.test(payload.model||'');const fn=isGemini?(()=>{const {strict,...rest}=imageTool;return rest;})():imageTool;payload.tools=[...(payload.tools||[]),chat?{type:'function',function:fn}:{type:'function',...fn}];payload.tool_choice='auto';if(!isGemini)payload.parallel_tool_calls=false;}
     return {chat,payload};
   };
   const abort=new AbortController();

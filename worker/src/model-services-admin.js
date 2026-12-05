@@ -56,10 +56,10 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     const input=await request.json().catch(()=>null);
     if(!Array.isArray(input?.modelIds)||!input.modelIds.length||input.modelIds.length>5||
         input.modelIds.some(id=>typeof id!=='string'||!modelIdPattern.test(id)))return reply({error:'每次最多核对 5 个有效模型。'},400);
-    const models=[];
+    const models=[],docCache=new Map();
     for(const id of [...new Set(input.modelIds)]){
       const verification={};
-      const reference=await verifiedOfficialModel(env,id,{force:true,verification});
+      const reference=await verifiedOfficialModel(env,id,{force:true,verification,docCache});
       models.push({id,official:reference?.agent?reference:null,reference,verification});
     }
     await audit(env,admin.id,'official_prices_refreshed',{models:models.map(item=>({id:item.id,status:item.verification.status}))});
@@ -130,7 +130,7 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
     let data;try{data=JSON.parse(new TextDecoder().decode(bytes));}catch{return reply({error:'上游模型列表格式无效。'},502);}
     const ids=[...new Set((Array.isArray(data?.data)?data.data:[]).map(item=>item?.id).filter(id=>typeof id==='string'&&id.length<=128))]
-      .filter(id=>/^(gpt-|claude-|grok-)/i.test(id));
+      .filter(id=>/^(gpt-|claude-|grok-|gemini-)/i.test(id));
     const params=new URL(request.url).searchParams;
     const cachedOnly=params.get('prices')==='cached';
     const refresh=!cachedOnly&&params.get('refresh')==='1';
@@ -153,14 +153,21 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     }),supported:officialModelIds});
   }
   if(path==='/admin/model-services/import'&&request.method==='POST'){
-    const input=await request.json().catch(()=>null),profileId=String(input?.profileId||''),id=String(input?.modelId||''),protocol=input?.protocol;
+    const input=await request.json().catch(()=>null),profileId=String(input?.profileId||''),id=String(input?.modelId||''),requestedProtocol=input?.protocol??'auto';
     const official=await verifiedOfficialModel(env,id,{force:true});
-    if(!/^[0-9a-f-]{36}$/i.test(profileId)||!official?.agent||!official.price||!['chat','responses'].includes(protocol))return reply({error:'仅支持已核实官方价格的 GPT、Claude、Grok 对话模型及有效上游。'},400);
+    if(!/^[0-9a-f-]{36}$/i.test(profileId)||!official?.agent||!official.price||!['auto','chat','responses'].includes(requestedProtocol))return reply({error:'仅支持已核实官方价格的对话模型及有效上游。'},400);
     const profile=await env.DB.prepare('SELECT id,retired_at FROM upstream_profiles WHERE id=?').bind(profileId).first();if(!profile||profile.retired_at)return reply({error:'上游不存在或已退役。'},404);
-    try{await probeAgentRoute(env,{profile_id:profileId,protocol},id);}catch(error){return reply({ok:false,...probeFailure(error)});}
     const current=await env.DB.prepare('SELECT id,name,archived FROM model_catalog WHERE id=?').bind(id).first();
     const route=await env.DB.prepare('SELECT protocol FROM agent_model_routes WHERE model_id=?').bind(id).first();
-    if(route&&route.protocol!==protocol)return reply({error:'现有模型使用另一协议，请选择相同协议。'},409);
+    if(route&&requestedProtocol!=='auto'&&route.protocol!==requestedProtocol)return reply({error:'现有模型使用另一协议，请选择相同协议。'},409);
+    const preferredOrder=/^(?:claude-|gemini-)/i.test(id)?['chat','responses']:['responses','chat'];
+    const protocolsToTry=route?[route.protocol]:requestedProtocol==='auto'?preferredOrder:[requestedProtocol];
+    let protocol=null,lastError=null;
+    for(const candidateProtocol of protocolsToTry){
+      try{await probeAgentRoute(env,{profile_id:profileId,protocol:candidateProtocol},id);protocol=candidateProtocol;break;}
+      catch(error){lastError=error;}
+    }
+    if(!protocol)return reply({ok:false,...probeFailure(lastError)});
     const member=await env.DB.prepare('SELECT profile_id FROM agent_route_members WHERE model_id=? AND profile_id=?').bind(id,profileId).first();
     const statements=[];
     if(!current)statements.push(env.DB.prepare('INSERT INTO model_catalog(id,name,upstream_id,price_json,enabled,web_enabled,agent_enabled,multiplier_ppm) VALUES(?,?,?,?,1,0,1,NULL)').bind(id,official.name,id,JSON.stringify(official.price)));
@@ -171,7 +178,7 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     else statements.push(env.DB.prepare('INSERT INTO agent_route_members(model_id,profile_id,upstream_model_id,enabled,priority,verified_at) VALUES(?,?,?,?,(SELECT COALESCE(MAX(priority),0)+10 FROM agent_route_members WHERE model_id=?),CURRENT_TIMESTAMP)').bind(id,profileId,id,1,id));
     statements.push(env.DB.prepare('DELETE FROM model_service_drafts WHERE model_id=?').bind(id));
     await env.DB.batch(statements);
-    await audit(env,admin.id,'official_model_imported',{model:id,profileId,protocol});return reply({ok:true,model:id,backup:!!route});
+    await audit(env,admin.id,'official_model_imported',{model:id,profileId,protocol});return reply({ok:true,model:id,protocol,backup:!!route});
   }
   const removeMatch=path.match(/^\/admin\/model-services\/([a-z0-9._-]+)$/);
   if(removeMatch&&request.method==='DELETE'){
