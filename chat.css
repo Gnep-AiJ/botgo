@@ -109,6 +109,15 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .message-user { display: flex; justify-content: flex-end; }
 .message-user .message-content { background: var(--side); border-radius: 22px; max-width: 85%; padding: 12px 18px; white-space: pre-wrap; }
 .message-assistant .message-content { white-space: pre-wrap; line-height: 1.85; }
+.thinking-indicator { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: var(--side); border: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.4; white-space: nowrap; }
+.thinking-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: botgo-pulse 1.3s ease-in-out infinite; }
+.thinking-trace { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--side); overflow: hidden; }
+.thinking-trace > summary { display: flex; align-items: center; gap: 8px; padding: 8px 13px; cursor: pointer; font-size: 13px; color: var(--muted); list-style: none; user-select: none; }
+.thinking-trace > summary::-webkit-details-marker { display: none; }
+.thinking-trace > summary::after { content: '›'; margin-left: auto; font-size: 15px; transition: transform .15s; }
+.thinking-trace[open] > summary::after { transform: rotate(90deg); }
+.thinking-body { padding: 8px 13px 11px; max-height: 180px; overflow: auto; font-size: 13px; line-height: 1.65; color: var(--muted); white-space: pre-wrap; border-top: 1px solid light-dark(#d7e0e380,#405a6e60); }
+@keyframes botgo-pulse { 0%,100% { opacity: .35; transform: scale(.86); } 50% { opacity: 1; transform: scale(1.08); } }
 .message-content p { margin: 12px 0; }
 .message-content h2,.message-content h3,.message-content h4 { font-size: 18px; margin: 22px 0 8px; }
 .message-content pre { overflow: auto; max-width: 100%; background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 14px; white-space: pre; font-size: 13px; }
@@ -233,7 +242,7 @@ dialog::backdrop { background: #0006; }
 :root[data-theme=dark] .city-backdrop { opacity: .48; }
 :root[data-theme=dark] .city-backdrop img { filter: saturate(.82); object-position: center 62%; }
 @media (max-height:650px) { .welcome-buddy { width: 76px; height: 78px; } }
-@media (prefers-reduced-motion:reduce) { button,.chat-app .sidebar { transition: none; } }
+@media (prefers-reduced-motion:reduce) { button,.chat-app .sidebar,.thinking-trace > summary::after { transition: none; } .thinking-dot { animation: none; opacity: .85; } }
 
 /* One compact wordmark across homepage and conversation. */
 .sidebar-head .brand{display:inline-flex;align-items:center;gap:9px;letter-spacing:-.65px;font-weight:750;text-decoration:none;color:var(--accent)}

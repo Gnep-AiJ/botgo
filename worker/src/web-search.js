@@ -1,3 +1,5 @@
+import { nativeWebProvider } from './native-upstream.js';
+
 // Enable native Responses web_search across supported OpenAI/xAI model families
 // on clean HTTPS /v1 upstreams, rather than hardcoding retired model versions.
 const WEB_SEARCH_MODEL = /^(?:gpt-(?!image-)|o[134](?:-|$)|codex-|grok-)/i;
@@ -18,6 +20,10 @@ export function supportsWebSearch(candidate, route) {
   } catch {
     return false;
   }
+}
+
+export function supportsWebChatSearch(candidate, route) {
+  return supportsWebSearch(candidate, route) || nativeWebProvider(candidate, route) !== null;
 }
 
 export function isAllowedDesktopTool(tool, protocol) {

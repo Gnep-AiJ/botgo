@@ -1,7 +1,7 @@
 import { agentRoutes, availableAgentRoutes, resolveAgentCandidates, imageModelRoutes, handleImageGeneration } from './opencode-gateway.js';
 import { catalog, meteredProxy } from './metering.js';
 import { conversationRoute, startConversationTurn, cancelConversationTurn } from './conversations.js';
-import { supportsWebSearch } from './web-search.js';
+import { supportsWebChatSearch } from './web-search.js';
 import { imageResponse, saveGeneratedImage } from './web-chat-images.js';
 import { IMAGE_TOOL, imageToolHistory, selectionRequestId } from './web-chat-tools.js';
 import { chatAttachmentPreview, supportsWebChatVision, WEB_CHAT_ATTACHMENT_BODY_LIMIT } from './web-chat-attachments.js';
@@ -88,7 +88,7 @@ export async function handleWebChat(request,env,ctx,path,identity){
       const knownModels=new Map(cache.results.map(row=>[row.model_id,JSON.parse(row.model_json)]));
       const models=await Promise.all(availableAgentRoutes(routes).map(async r=>{
         const candidates=await resolveAgentCandidates(env,r);
-        return {id:r.model_id,name:r.name,protocol:r.protocol,webSearch:candidates.some(c=>supportsWebSearch(c,r)),attachments:!!env.DESKTOP_RELEASES&&candidates.length>0&&supportsWebChatVision(r.model_id,knownModels.get(r.model_id))};
+        return {id:r.model_id,name:r.name,protocol:r.protocol,webSearch:candidates.some(c=>supportsWebChatSearch(c,r)),attachments:!!env.DESKTOP_RELEASES&&candidates.length>0&&supportsWebChatVision(r.model_id,knownModels.get(r.model_id))};
       }));
       const withAttachments=models.filter(m=>m.attachments),preferred=withAttachments.length?withAttachments:models;
       const configured=preferred.find(m=>m.id===data.settings.default_model);
@@ -107,7 +107,7 @@ export async function handleWebChat(request,env,ctx,path,identity){
     if(!route)return json({error:'所选模型暂不可用。'},503);
     let candidates=await resolveAgentCandidates(env,route);
     if(!candidates.length)return json({error:'上游配置不可用。'},503);
-    const searchCandidates=candidates.filter(c=>supportsWebSearch(c,route));
+    const searchCandidates=candidates.filter(c=>supportsWebChatSearch(c,route));
     const nativeSearch=body.web_search!==false&&searchCandidates.length>0;
     if(body.web_search===true&&!nativeSearch)return json({error:'此模型暂不支持联网。'},400);
     if(nativeSearch)candidates=searchCandidates;

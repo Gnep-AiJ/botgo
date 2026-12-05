@@ -1,4 +1,5 @@
-import { supportsWebSearch, searchUsage, searchWasUsed, isAllowedDesktopTool, hasDesktopSearchTool } from './web-search.js';
+import { supportsWebSearch, supportsWebChatSearch, searchUsage, searchWasUsed, isAllowedDesktopTool, hasDesktopSearchTool } from './web-search.js';
+import { nativeWebProvider, fetchNativeWebUpstream } from './native-upstream.js';
 import { officialModel } from './official-pricing.js';
 import { NATIVE_REQUEST_MAX_BYTES } from './native-capabilities.js';
 import { WEB_CHAT_VISION_PAYLOAD_LIMIT } from './web-chat-attachments.js';
@@ -186,15 +187,16 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   if(body.background || body.previous_response_id) return reply({error:'请发送完整上下文；暂不支持后台任务或上游会话引用。'},400);
   const effectiveProtocol=agentRoute?agentRoute.protocol:(pool[0]?.protocol||(channel==='web_chat'?'chat':'responses'));
   if(body.tools!==undefined&&(!Array.isArray(body.tools)||channel==='web_chat'||body.tools.some(t=>!isAllowedDesktopTool(t,effectiveProtocol)))) return reply({error:'暂不支持该工具类型。'},400);
-  if(nativeWebSearch&&(channel!=='web_chat'||body.tools!==undefined||!pool.every(c=>supportsWebSearch(c,agentRoute))))return reply({error:'联网路由未通过验证。'},400);
+  if(nativeWebSearch&&(channel!=='web_chat'||body.tools!==undefined||!pool.every(c=>supportsWebChatSearch(c,agentRoute))))return reply({error:'联网路由未通过验证。'},400);
   if(imageTool&&(channel!=='web_chat'||body.tools!==undefined))return reply({error:'生图工具来源无效。'},400);
   if(body.n!==undefined&&body.n!==1) return reply({error:'每次请求只支持一个结果。'},400);
   const desktopSearchTool=channel!=='web_chat'&&hasDesktopSearchTool(body.tools);
   const desktopAutoWebSearch=channel==='desktop_opencode'&&typeof taskId==='string'&&/^(?:agent_|[a-z]{6}_[a-f0-9]{64}$)/.test(taskId)&&effectiveProtocol==='responses'&&Array.isArray(body.tools)&&body.tools.length>0&&!desktopSearchTool&&!body.tools.some(t=>t?.type==='function'&&t?.name==='web_search')&&(body.tool_choice===undefined||body.tool_choice==='auto')&&pool.some(c=>supportsWebSearch(c,agentRoute));
   const price=model.price;
   const upstreamModel=model.upstream_id;
+  const nativeProvider=channel==='web_chat'?nativeWebProvider(pool[0],agentRoute):null;
   const snapshot={requestedModel,billingModel:model.id,selectedModel:billingModel||model.id,requestPurpose:autoReview?'auto_review':'task',upstreamModel,profileId:null,attempts:[],price,revision:model.revision,multiplierPpm:model.multiplier_ppm??data.settings.multiplier_ppm,usdCnyPpm:data.settings.usd_cny_ppm,settingsRevision:data.settings.revision,
-    ...(nativeWebSearch||desktopSearchTool||desktopAutoWebSearch?{webSearch:{provider:'native',protocol:'responses',toolFee:'not_in_token_estimate'}}:{}),
+    ...(nativeWebSearch||desktopSearchTool||desktopAutoWebSearch?{webSearch:{provider:nativeProvider||'native',protocol:nativeProvider||'responses',toolFee:'not_in_token_estimate'}}:{}),
     ...(channel==='web_chat'&&webTurnId?{webTurnId}:{}),
     ...(agentRoute?{agentProtocol:agentRoute.protocol,routeRevision:agentRoute.revision,taskId,costPrice:agentRoute.cost_price_json?JSON.parse(agentRoute.cost_price_json):null}: {})};
   const requested=body.max_output_tokens??body.max_completion_tokens??body.max_tokens??8192;
@@ -241,8 +243,8 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
     if(message.includes('AGENT_CONCURRENCY_LIMIT'))return requestError('运行中的请求较多，正在等待空闲。',429,'AGENT_CONCURRENCY_LIMIT',true,id);
     throw error;
   }
-  const requestPayload=(candidate)=>{
-    const chat=(agentRoute?agentRoute.protocol:candidate.protocol|| (channel==='web_chat'?'chat':'responses'))==='chat';
+  const requestPayload=(candidate,{forceChat=false}={})=>{
+    const chat=forceChat||(agentRoute?agentRoute.protocol:candidate.protocol|| (channel==='web_chat'?'chat':'responses'))==='chat';
     const payload={...body,model:candidate.upstreamModelId||upstreamModel,stream:true,...(chat?{max_completion_tokens:maxOutput,stream_options:{include_usage:true}}:{max_output_tokens:maxOutput})};
     delete payload.service_tier;
     delete payload.max_tokens;
@@ -255,9 +257,9 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
         delete payload.messages;
       }
     }
-    if(nativeWebSearch){payload.tools=[{type:'web_search',search_context_size:'low'}];payload.tool_choice='auto';payload.include=['web_search_call.action.sources'];}
+    if(nativeWebSearch&&!chat&&supportsWebSearch(candidate,agentRoute)){payload.tools=[{type:'web_search',search_context_size:'low'}];payload.tool_choice='auto';payload.include=['web_search_call.action.sources'];}
     else if(desktopAutoWebSearch&&supportsWebSearch(candidate,agentRoute)){payload.tools=[...(payload.tools||[]),{type:'web_search',search_context_size:'low'}];}
-    if(imageTool){const isGemini=/^gemini-/i.test(payload.model||'');const fn=isGemini?(()=>{const {strict,...rest}=imageTool;return rest;})():imageTool;payload.tools=[...(payload.tools||[]),chat?{type:'function',function:fn}:{type:'function',...fn}];payload.tool_choice='auto';if(!isGemini)payload.parallel_tool_calls=false;}
+    if(imageTool){const relaxSchema=/^(?:gemini-|claude-)/i.test(payload.model||'');const fn=relaxSchema?(()=>{const {strict,...rest}=imageTool;return rest;})():imageTool;payload.tools=[...(payload.tools||[]),chat?{type:'function',function:fn}:{type:'function',...fn}];payload.tool_choice='auto';if(!relaxSchema)payload.parallel_tool_calls=false;}
     return {chat,payload};
   };
   const abort=new AbortController();
@@ -296,9 +298,16 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
     await env.DB.prepare('UPDATE metered_requests SET snapshot=? WHERE id=? AND state=\'reserved\'').bind(JSON.stringify(snapshot),id).run();
     try {
       await checkCancellation();
-      const {chat,payload}=requestPayload(candidate);
       const upstreamStartedAt=Date.now();
-      response=await fetch(`${candidate.baseUrl}/${chat?'chat/completions':'responses'}`,{method:'POST',headers:{authorization:`Bearer ${candidate.apiKey}`,'content-type':'application/json'},body:JSON.stringify(payload),signal:abort.signal,redirect:'manual'});
+      const provider=channel==='web_chat'?nativeWebProvider(candidate,agentRoute):null;
+      const nativeResult=provider?await fetchNativeWebUpstream(candidate,{provider,model:candidate.upstreamModelId||upstreamModel,messages:body.messages,maxOutput,nativeWebSearch,imageTool},abort.signal):null;
+      if(nativeResult){
+        response=nativeResult.response;
+        snapshot.protocol=provider;
+      }else{
+        const {chat,payload}=requestPayload(candidate,{forceChat:Boolean(provider)});
+        response=await fetch(`${candidate.baseUrl}/${chat?'chat/completions':'responses'}`,{method:'POST',headers:{authorization:`Bearer ${candidate.apiKey}`,'content-type':'application/json'},body:JSON.stringify(payload),signal:abort.signal,redirect:'manual'});
+      }
       timing.upstreamHeadersMs=Date.now()-upstreamStartedAt;
       if(response.ok&&response.body){
         const reader=response.body.getReader();

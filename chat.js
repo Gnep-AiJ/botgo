@@ -277,11 +277,35 @@ import { attachmentKind, attachmentModelHint, attachmentPrompt, maxAttachments, 
     }
     $('messages').replaceChildren();for(const message of messages)appendMessage(message);renderAttachmentDraft();controls();renderHistory();
   }
+  function createThinkingIndicator(label){
+    const pill=document.createElement('div');pill.className='thinking-indicator';pill.setAttribute('role','status');
+    const dot=document.createElement('span');dot.className='thinking-dot';dot.setAttribute('aria-hidden','true');
+    const span=document.createElement('span');span.className='thinking-label';span.textContent=label;
+    pill.append(dot,span);return pill;
+  }
+  function createThinkingTrace(text,label,running=false,open=false){
+    const details=document.createElement('details');details.className='thinking-trace';details.open=open;
+    const summary=document.createElement('summary');
+    if(running){const dot=document.createElement('span');dot.className='thinking-dot';dot.setAttribute('aria-hidden','true');summary.append(dot);}
+    const span=document.createElement('span');span.className='thinking-label';span.textContent=label;
+    summary.append(span);
+    const body=document.createElement('div');body.className='thinking-body';body.textContent=text;
+    details.append(summary,body);return details;
+  }
   function appendMessage(message){
     const article=document.createElement('article');article.className='message message-'+message.role;
     const text=document.createElement('div');text.className='message-content';
-    if(message.role==='assistant')BotGoUI.markdown(text,message.content||({running:'正在生成…',stopped:'已停止',failed:'请求未完成'}[message.state]||''));else text.textContent=message.content;
-    if(message.kind==='image'&&message.state==='running'&&!message.content)text.textContent='正在绘制…';
+    if(message.role==='assistant'){
+      if(message.thinking){
+        const running=message.state==='running'&&!message.content;
+        const label=running?(message.stage||'正在思考…'):(message.thinkingSec?`已思考 ${message.thinkingSec}s`:'思考过程');
+        article.append(createThinkingTrace(message.thinking,label,running,running));
+      }
+      if(message.content)BotGoUI.markdown(text,message.content);
+      else if(message.state==='running'&&!message.thinking)text.append(createThinkingIndicator(message.kind==='image'?'正在绘制图片…':(message.stage||'正在思考…')));
+      else if(message.state==='stopped')text.textContent='已停止';
+      else if(message.state==='failed')text.textContent='请求未完成';
+    }else text.textContent=message.content;
     if(message.attachments?.length){
       const list=document.createElement('div');list.className='chat-attachments';
       list.append(...message.attachments.map((file,index)=>attachmentCard(file,index)));text.prepend(list);
@@ -302,7 +326,8 @@ import { attachmentKind, attachmentModelHint, attachmentPrompt, maxAttachments, 
       const copy=document.createElement('button');copy.type='button';copy.textContent='复制';copy.addEventListener('click',()=>BotGoUI.copyText(message.content,copy));
       const model=document.createElement('span');model.textContent=message.model||'';
       copy.hidden=!message.content;tools.append(copy,model);
-      if(['failed','stopped','running'].includes(message.state)&&message===messages.findLast(row=>row.role==='assistant')){
+      const activeLocal=busy&&activeTurn?.requestId===message.requestId;
+      if(['failed','stopped','running'].includes(message.state)&&!activeLocal&&message===messages.findLast(row=>row.role==='assistant')){
         const recovery=document.createElement('button');recovery.type='button';recovery.className=message.state==='running'?'message-refresh':'message-retry';recovery.textContent=message.state==='running'?'刷新回答':'重试';
         recovery.title=message.state==='running'?'查看已保存的回答':'核对回答状态后，使用当前模型重新发送';recovery.addEventListener('click',()=>retryMessage(message));tools.append(recovery);
         if(message.content){const state=document.createElement('span');state.textContent=message.state==='stopped'?'已停止':message.state==='running'?'生成中':'未完成';tools.append(state);}
@@ -348,7 +373,51 @@ import { attachmentKind, attachmentModelHint, attachmentPrompt, maxAttachments, 
     const user=messages.find(row=>row.role==='user'&&row.requestId===message.requestId)||original;
     if(user?.content)await send({preventDefault(){}},{content:user.content,files:user.attachments||[],draftFiles:original?.attachments,retryRequestId:saved&&user.attachments?.length?saved.requestId:undefined});
   }
-  async function consume(response,target,message,signal){
+  function attachThinkingUI(article,target,message){
+    const startedAt=Date.now();
+    let stage='正在思考',userToggled=false,contentStarted=false;
+    let pill=target.querySelector('.thinking-indicator');
+    if(!pill&&!message.content){pill=createThinkingIndicator('正在思考…');target.replaceChildren(pill);}
+    let trace=article.querySelector('.thinking-trace');
+    const labelText=()=>{const sec=Math.floor((Date.now()-startedAt)/1000);return sec>0?`${stage} · ${sec}s`:`${stage}…`;};
+    const updateLabel=()=>{
+      message.stage=labelText();
+      if(trace){const el=trace.querySelector('.thinking-label');if(el&&!contentStarted)el.textContent=message.stage;}
+      else if(pill){const el=pill.querySelector('.thinking-label');if(el)el.textContent=message.stage;}
+    };
+    const timer=setInterval(()=>{if(!contentStarted)updateLabel();},1000);
+    return {
+      setStage(next){if(contentStarted)return;stage=next;updateLabel();},
+      appendThinking(delta){
+        if(!delta)return;
+        message.thinking=(message.thinking||'')+delta;
+        if(!trace){
+          trace=createThinkingTrace(message.thinking,labelText(),true,true);
+          trace.addEventListener('toggle',()=>{userToggled=true;});
+          article.prepend(trace);
+          if(pill){pill.remove();pill=null;}
+        }else{
+          const body=trace.querySelector('.thinking-body');
+          body.textContent=message.thinking;
+          body.scrollTop=body.scrollHeight;
+        }
+        if(isNearBottom())bottom();
+      },
+      onContent(){
+        if(contentStarted)return;
+        contentStarted=true;clearInterval(timer);
+        message.thinkingSec=Math.max(1,Math.round((Date.now()-startedAt)/1000));
+        if(pill){pill.remove();pill=null;}
+        if(trace){
+          trace.querySelector('.thinking-dot')?.remove();
+          const el=trace.querySelector('.thinking-label');if(el)el.textContent=`已思考 ${message.thinkingSec}s`;
+          if(!userToggled)trace.open=false;
+        }
+      },
+      finish(){clearInterval(timer);if(message.thinking&&!message.thinkingSec)message.thinkingSec=Math.max(1,Math.round((Date.now()-startedAt)/1000));}
+    };
+  }
+  async function consume(response,target,message,signal,thinkingUI){
     let terminal=false,serverTurn=false,buffer='',eventLines=[];
     const decoder=new TextDecoder();
     function consumePayload(payload){
@@ -357,20 +426,23 @@ import { attachmentKind, attachmentModelHint, attachmentPrompt, maxAttachments, 
       if(payload.type==='botgo.turn.completed')terminal=true;
       if(payload.type==='botgo.image.failed')throw new Error(payload.error||'图片生成未完成');
       if(payload.error||['response.failed','response.incomplete'].includes(payload.type))throw new Error('上游未完成回答');
-      if(payload.type==='botgo.image.generating'){terminal=false;message.kind='image';status('正在绘制…');}
-      if(payload.type==='botgo.image.completed'){message.images=payload.images;message.model=payload.model;message.content=payload.content;terminal=true;status();}
-      if(['response.web_search_call.in_progress','response.web_search_call.searching'].includes(payload.type))status('正在检索…');
-      if(payload.type==='response.web_search_call.completed')status('正在整理资料…');
+      if(payload.type==='botgo.image.generating'){terminal=false;message.kind='image';thinkingUI?.setStage('正在绘制图片');status('正在绘制…');}
+      if(payload.type==='botgo.image.completed'){thinkingUI?.onContent();message.images=payload.images;message.model=payload.model;message.content=payload.content;terminal=true;status();}
+      if(['response.web_search_call.in_progress','response.web_search_call.searching'].includes(payload.type)){thinkingUI?.setStage('正在检索网页');status('正在检索…');}
+      if(payload.type==='response.web_search_call.completed'){thinkingUI?.setStage('正在整理资料');status('正在整理资料…');}
+      const thinkingDelta=['response.reasoning_summary_text.delta','response.reasoning_text.delta','response.reasoning.delta'].includes(payload.type)?payload.delta:(payload.choices?.[0]?.delta?.reasoning_content??payload.choices?.[0]?.delta?.reasoning);
+      if(typeof thinkingDelta==='string'){if(thinkingDelta)thinkingUI?.appendThinking(thinkingDelta);else thinkingUI?.setStage('正在思考');}
       const delta=payload.choices?.[0]?.delta?.content||(payload.type==='response.output_text.delta'?payload.delta:'');
-      if(typeof delta==='string'&&delta){const follow=isNearBottom();message.content+=delta;target.textContent=message.content;if(follow)bottom();else $('jump-latest').hidden=false;}
+      if(typeof delta==='string'&&delta){const follow=isNearBottom();thinkingUI?.onContent();message.content+=delta;target.textContent=message.content;if(follow)bottom();else $('jump-latest').hidden=false;}
       if(!serverTurn&&(payload.choices?.[0]?.finish_reason||payload.type==='response.completed'))terminal=true;
-      if(payload.type==='response.completed'){message.content=BotGoUI.citedAnswer(message.content||payload.response?.output_text||payload.response?.output?.flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('')||'',payload.response);status();}
+      if(payload.type==='response.completed'){thinkingUI?.onContent();message.content=BotGoUI.citedAnswer(message.content||payload.response?.output_text||payload.response?.output?.flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('')||'',payload.response);status();}
     }
     function flush(){if(!eventLines.length)return;const data=eventLines.join('\n');eventLines=[];if(data==='[DONE]'){if(!serverTurn)terminal=true;return;}consumePayload(JSON.parse(data));}
     function line(text){if(text==='')flush();else if(text.startsWith('data:'))eventLines.push(text.slice(5).trimStart());}
     if(!response.headers.get('content-type')?.includes('text/event-stream')){
       const payload=await response.json();signal.throwIfAborted();
       if(payload.error||['failed','incomplete'].includes(payload.status))throw new Error('上游未完成回答');
+      thinkingUI?.onContent();
       message.content=BotGoUI.citedAnswer(payload.choices?.[0]?.message?.content||payload.output_text||payload.output?.flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('')||'',payload);status();
       return;
     }
@@ -400,9 +472,10 @@ import { attachmentKind, attachmentModelHint, attachmentPrompt, maxAttachments, 
       messages.push(user);message={role:'assistant',content:'',requestId,model,state:'running'};messages.push(message);
       activeTurn={conversationId:conversation.id,requestId};
       if(!retry){if($('chat-input').value===inputBefore)$('chat-input').value='';saveAttachmentDraft(draftKey(),[]);}
-      captureDraft();resizeInput();render();bottom();const target=$('messages').lastElementChild.querySelector('.message-content');
+      captureDraft();resizeInput();render();bottom();const article=$('messages').lastElementChild,target=article.querySelector('.message-content'),thinkingUI=attachThinkingUI(article,target,message);
       const payload={conversationId:conversation.id,requestId,content,model};
       if(retry?.retryRequestId)payload.retryRequestId=retry.retryRequestId;else if(files.length)payload.attachments=files;
+      try{
       const response=await fetch('/api/chat/stream',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal});
       if(epoch!==authEpoch||view!==viewEpoch){await response.body?.cancel();return;}
       if(!response.ok){
@@ -410,7 +483,8 @@ import { attachmentKind, attachmentModelHint, attachmentPrompt, maxAttachments, 
         if(response.status===401){clearSession();throw new DOMException('Account changed','AbortError');}
         const error=new Error(data.error||'请求未完成');error.status=response.status;throw error;
       }
-      target.textContent='';await consume(response,target,message,signal);signal.throwIfAborted();message.state='completed';
+      await consume(response,target,message,signal,thinkingUI);signal.throwIfAborted();message.state='completed';
+      }finally{thinkingUI.finish();}
       user.attachments=files.map((file,index)=>({kind:file.kind,name:file.name,frameCount:file.frameCount??file.frames.length,url:`/api/chat/attachments/${requestId}/${index}`}));
       if(retry&&inputBefore.trim()===content&&$('chat-input').value===inputBefore){$('chat-input').value='';captureDraft();resizeInput();}
       if(retry?.draftFiles&&draftAttachments()===retry.draftFiles)saveAttachmentDraft(draftKey(),[]);
