@@ -123,7 +123,8 @@ app.on('browser-window-created',(_event,win)=>win.webContents.on('did-finish-loa
     // the session catalog unique without changing or publishing any real route.
     body.model='gpt-6.1-sol';
     evidence.requests.push(item);
-    const response=await fetch('https://kedaya.ai/v1/'+(protocol==='responses'?'responses':'chat/completions'),{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),signal:init.signal});
+    const upstreamBase=(process.env.BOTGO_UPSTREAM_BASE_URL||'https://upstream.invalid/v1').replace(/\/$/,'');
+    const response=await fetch(upstreamBase+'/'+(protocol==='responses'?'responses':'chat/completions'),{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),signal:init.signal});
     item.status=response.status;
     if(!response.ok){const raw=await response.text();item.error=scrub(raw.slice(0,1000));return new Response(raw,{status:response.status,headers:response.headers});}
     return response;

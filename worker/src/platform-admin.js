@@ -366,8 +366,8 @@ async function releaseAdminRoutes(request, env, path, admin, audit) {
   if (path === "/admin/desktop/releases" && request.method === "GET") { const rows = await env.DB.prepare("SELECT * FROM desktop_releases ORDER BY created_at DESC LIMIT 50").all(); return json({ releases: rows.results || [], bucketConfigured: Boolean(env.DESKTOP_RELEASES) }); }
   if (path === "/admin/desktop/releases" && request.method === "POST") {
     const body = await bodyOf(request); const size = Number(body?.sizeBytes); if (!/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(body?.version || "") || !/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,240}$/.test(body?.objectKey || "") || !/^[A-Fa-f0-9]{64}$/.test(body?.sha256 || "") || !Number.isInteger(size) || size < 1) return json({ error: "发布元数据不正确。" }, 400);
-    if (body.engine !== undefined && !['opencode', 'hermes'].includes(body.engine)) return json({ error: '客户端内核不正确。' }, 400);
-    const platform = body.engine === 'hermes' ? 'win-x64-hermes' : 'win-x64';
+    if (body.engine !== undefined && !['opencode', 'agent'].includes(body.engine)) return json({ error: '客户端内核不正确。' }, 400);
+    const platform = body.engine === 'agent' ? 'win-x64-agent' : 'win-x64';
     const id = crypto.randomUUID(); const fileName = String(body.fileName || `BotGo-Setup-${body.version}.exe`).replace(/[\\/\r\n]/g, "").slice(0, 160); await env.DB.prepare("INSERT INTO desktop_releases (id, version, platform, object_key, file_name, size_bytes, sha256, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, body.version, platform, body.objectKey, fileName, size, body.sha256.toLowerCase(), String(body.notes || "").slice(0, 2000)).run(); await audit(env, admin.id, "desktop_release_created", { releaseId: id, version: body.version, engine: body.engine || 'opencode' }); return json({ id }, 201);
   }
   const removal=path.match(/^\/admin\/desktop\/releases\/([0-9a-f-]+)$/i);
@@ -382,7 +382,9 @@ async function releaseAdminRoutes(request, env, path, admin, audit) {
     if (!row) return json({ error: "发布记录不存在。" }, 404);
     if (row.status === "published") return json({ ok: true });
     if (!DESKTOP_VERSION.test(row.version) || !["draft", "retired"].includes(row.status)) return json({ error: "客户端不支持此发布版本。" }, 409);
-    const current = await env.DB.prepare("SELECT id, version FROM desktop_releases WHERE platform = ? AND status = 'published'").bind(row.platform).first();
+    const current = row.platform === "win-x64"
+      ? await env.DB.prepare("SELECT id, version FROM desktop_releases WHERE platform = 'win-x64' AND status = 'published'").first()
+      : await env.DB.prepare("SELECT id, version FROM desktop_releases WHERE platform <> 'win-x64' AND status = 'published' ORDER BY published_at DESC LIMIT 1").first();
     if (current && compareDesktopVersions(row.version, current.version) !== 1) return json({ error: "发布版本必须高于当前版本；回退需先停止当前版本。" }, 409);
     const object = await env.DESKTOP_RELEASES?.head(row.object_key);
     if (!object || object.size !== row.size_bytes) return json({ error: "R2 安装包不存在或大小与发布记录不符。" }, 409);
@@ -429,9 +431,13 @@ export async function handlePlatformRoute(request, env, path, helpers) {
     }
     if (!session) return json({ error: "请先登录。" }, 401);
     const engine = request.headers.get('x-botgo-client-engine') || 'opencode';
-    if (!['opencode', 'hermes'].includes(engine)) return json({ error: '客户端内核不正确。' }, 400);
-    const platform = engine === 'hermes' ? 'win-x64-hermes' : 'win-x64';
-    const row = await env.DB.prepare("SELECT id, version, file_name, size_bytes, sha256, notes, published_at FROM desktop_releases WHERE platform = ? AND status = 'published' LIMIT 1").bind(platform).first();
+    const legacyChannel = !['opencode', 'agent'].includes(engine) && /^[a-z0-9-]{1,24}$/.test(engine)
+      ? Boolean(await env.DB.prepare("SELECT 1 FROM desktop_releases WHERE platform = ? LIMIT 1").bind(`win-x64-${engine}`).first())
+      : false;
+    if (!['opencode', 'agent'].includes(engine) && !legacyChannel) return json({ error: '客户端内核不正确。' }, 400);
+    const row = engine === 'opencode'
+      ? await env.DB.prepare("SELECT id, version, file_name, size_bytes, sha256, notes, published_at FROM desktop_releases WHERE platform = 'win-x64' AND status = 'published' LIMIT 1").first()
+      : await env.DB.prepare("SELECT id, version, file_name, size_bytes, sha256, notes, published_at FROM desktop_releases WHERE platform <> 'win-x64' AND status = 'published' ORDER BY published_at DESC LIMIT 1").first();
     if (!row) return json({ release: null, engine });
     const expires = Math.floor(Date.now() / 1000) + 300;
     const token = await signedDownloadToken(env, row.id, session.sub, expires);

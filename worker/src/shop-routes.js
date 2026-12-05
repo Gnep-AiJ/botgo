@@ -1,5 +1,5 @@
 import { decryptSecret, encryptSecret } from './platform-admin.js';
-import { ShopError, cardCode, checkCard, ensureAvailable, gptProducts } from './shop-yunshu.js';
+import { ShopError, cardCode, checkCard, ensureAvailable, gptProducts, supplierPortalUrl } from './shop-yunshu.js';
 
 const orderId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const missing = () => reply({ error: '接口不存在。' }, 404);
@@ -136,7 +136,7 @@ async function adminOrders(env, admin) {
       CASE WHEN o.state IN ('paid', 'purchasing') THEN o.created_at END ASC, o.updated_at DESC
     LIMIT 50
   `).all();
-  return reply({ orders: results.map(row => ({
+  return reply({ supplierPortalUrl: supplierPortalUrl(env), orders: results.map(row => ({
     ...publicOrder(row, true), email: row.email, assignedToMe: row.handled_by === admin.id,
     supplierOrder: row.supplier_order,
   })) });

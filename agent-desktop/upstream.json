@@ -1,0 +1,7 @@
+{
+  "commit": "81a55437f3f31a9f12a30c53b6c5d49d420898aa",
+  "archive": "artifacts/agent-source-81a55437.zip",
+  "sha256": "a6242cffefd1209c3c36d77592ba5874417abc0a2ecb782cb6ebe9e1d2e99172",
+  "source": "artifacts/agent-engine",
+  "version": "2.0.0-preview.5"
+}

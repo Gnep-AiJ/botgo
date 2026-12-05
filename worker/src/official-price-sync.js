@@ -59,11 +59,14 @@ export function parseOpenAIModelMarkdown(markdown, expectedId, date = new Date()
   const context = Number((/^\- ([\d,]+) context window$/m.exec(details)?.[1] || '').replaceAll(',', ''));
   const maxOutput = Number((/^\- ([\d,]+) max output tokens$/m.exec(details)?.[1] || '').replaceAll(',', ''));
   if (!Number.isSafeInteger(context) || context < 1000 || !Number.isSafeInteger(maxOutput) || maxOutput < 1) return null;
-  const long = /Prompts with more than (\d+)K input tokens are priced at ([\d.]+)x input and cache rates and ([\d.]+)x output/.exec(pricing);
-  if (pricing.includes('Prompts with more than') && !long) return null;
+  const parseFactor = raw => (/^double$/i.test(raw) ? 2 : Number(/^[\d.]+/.exec(raw || '')?.[0]));
+  const longPriced = /\b(?:prompts|requests)\s+with\s+more\s+than\s+(\d+)K\s+input\s+tokens\s+are\s+priced\s+at\s+([\d.]+)x\s+input\s+and\s+cache\s+rates\s+and\s+([\d.]+)x\s+output/i.exec(pricing);
+  const longProse = !longPriced && /\b(?:prompts|requests)\s+with\s+more\s+than\s+(\d+)K\s+input\s+tokens,\s+input\s+and\s+cache\s+rates\s+(double|[\d.]+(?:x|\s+times))\s+and\s+output\s+costs?\s+(double|[\d.]+(?:x|\s+times))/i.exec(pricing);
+  const long = longPriced || longProse;
+  if (/(?:prompts|requests)\s+with\s+more\s+than\b|\bmore\s+than\s+\d+K\s+input\s+tokens/i.test(pricing) && !long) return null;
   const longThreshold = long ? Number(long[1]) * 1000 : 10000000;
-  const longInput = long ? Number(long[2]) : 1;
-  const longOutput = long ? Number(long[3]) : 1;
+  const longInput = long ? parseFactor(long[2]) : 1;
+  const longOutput = long ? parseFactor(long[3]) : 1;
   if (!Number.isSafeInteger(longThreshold) || longThreshold < 1000 || longThreshold > 10000000 ||
       !positive(longInput) || !positive(longOutput)) return null;
   return { ...base, agent: true, reasoning: /^\- Reasoning token support$/m.test(details),

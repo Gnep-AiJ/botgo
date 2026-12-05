@@ -1,4 +1,8 @@
 const partnerBase = 'https://yunshutoken.com/partner/v1/';
+export function supplierPortalUrl(env) {
+  const custom = typeof env?.SHOP_SUPPLIER_URL === 'string' ? env.SHOP_SUPPLIER_URL.trim() : '';
+  return /^https:\/\//.test(custom) ? custom : new URL('/', partnerBase).href;
+}
 const agentBase = 'https://redeem.yunpaycard.com/api/v1/agent/';
 const regionNames = new Map([
   ['菲区', '菲律宾区'],

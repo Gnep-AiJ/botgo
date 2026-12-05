@@ -11,7 +11,7 @@ const otherId='22222222-2222-4222-8222-222222222222';
 const billingModels=[{id:'gpt-image-2',name:'GPT Image 2'},{id:'gpt-image-2.5-flare',name:'GPT Image 2.5 Flare'}];
 const imagePrice={textInput:5,textCached:1.25,imageInput:8,imageCached:2,imageOutput:30};
 const item=id=>({id,official:id==='claude-sonnet-5'||id==='gpt-6-sol'||id==='grok-4.6'?official(id):null,reference:id==='gpt-image-2'||id==='gpt-image-2.5-flare'?{imagePrice}:null,imageEligible:id.startsWith('gpt-image-'),billingModels});
-const fixtures={'/admin/overview':{admin:{email:'fixture@example.invalid'},overview:{}},'/admin/accounts':{accounts:[],page:1,pages:1,total:0},'/admin/upstreams':{upstreams:[{id:profileId,name:'Kedaya fixture',baseUrl:'https://upstream.invalid/v1',updatedAt:'2026-09-30 00:00:00'},{id:otherId,name:'Other fixture',baseUrl:'https://other.invalid/v1',updatedAt:'2026-09-30 00:00:00'}]},'/admin/opencode':{routes:[]},'/admin/model-services/images':{images:[]}};
+const fixtures={'/admin/overview':{admin:{email:'fixture@example.invalid'},overview:{}},'/admin/accounts':{accounts:[],page:1,pages:1,total:0},'/admin/upstreams':{upstreams:[{id:profileId,name:'Upstream fixture',baseUrl:'https://upstream.invalid/v1',updatedAt:'2026-09-30 00:00:00'},{id:otherId,name:'Other fixture',baseUrl:'https://other.invalid/v1',updatedAt:'2026-09-30 00:00:00'}]},'/admin/opencode':{routes:[]},'/admin/model-services/images':{images:[]}};
 const allowed=new Set(['admin.html','admin.css','admin-layout.css','admin.js','admin-platform.js','admin-metering.js','ui-kit.js']);
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');if(url.pathname.startsWith('/api/')){

@@ -45,9 +45,9 @@ const capabilities={
 // name, provider, input, cached input, cache write, output, long threshold,
 // long input multiplier, long output multiplier, official source
 const rates={
-  'gpt-6.2-astra':['GPT-6.2 Astra','OpenAI',8,.4,10,40,noLongPremium,1,1,'https://developers.openai.com/api/docs/models/gpt-6.2-astra'],
-  'gpt-6.2-sol':['GPT-6.2 Sol','OpenAI',2,.1,2.5,10,noLongPremium,1,1,'https://developers.openai.com/api/docs/models/gpt-6.2-sol'],
-  'gpt-6.1-sol':['GPT-6.1 Sol','OpenAI',2,.1,2.5,10,noLongPremium,1,1,'https://developers.openai.com/api/docs/models/gpt-6.1-sol'],
+  'gpt-6.2-astra':['GPT-6.2 Astra','OpenAI',8,.4,10,40,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.2-astra'],
+  'gpt-6.2-sol':['GPT-6.2 Sol','OpenAI',2,.1,2.5,10,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.2-sol'],
+  'gpt-6.1-sol':['GPT-6.1 Sol','OpenAI',2,.1,2.5,10,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.1-sol'],
   'gpt-6.1-terra':['GPT-6.1 Terra','OpenAI',1,.05,1.25,5,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.1-terra'],
   'claude-opus-5-5':['Claude Opus 5.5','Anthropic',4,.2,5,20,noLongPremium,1,1,'https://platform.claude.com/docs/en/models/opus-5-5/overview'],
   'claude-sonnet-5-5':['Claude Sonnet 5.5','Anthropic',2,.2,2.5,10,noLongPremium,1,1,'https://platform.claude.com/docs/en/models/sonnet-5-5/overview'],
@@ -86,7 +86,7 @@ export function officialModel(id){
   const capability=capabilities[id]||{};
   return {id,name,provider,agent:true,reasoning:capability.reasoning===true,modalities:capability.modalities,
     limit:capability.context?{context:capability.context,output:capability.output}:undefined,
-    price:{tier:'default',input,cached,write,output,longThreshold,longInput,longOutput,source,date:id.startsWith('gpt-6.2-')||id.startsWith('gpt-6.1-')?'2026-11-21':['claude-opus-5-5','claude-sonnet-5-5'].includes(id)?'2026-09-30':id.startsWith('gpt-6-sol')||id.startsWith('gpt-6-luna')?'2026-09-22':'2026-09-21'}};
+    price:{tier:'default',input,cached,write,output,longThreshold,longInput,longOutput,source,date:id.startsWith('gpt-6.2-')||id==='gpt-6.1-sol'?'2026-12-05':id.startsWith('gpt-6.1-')?'2026-11-21':['claude-opus-5-5','claude-sonnet-5-5'].includes(id)?'2026-09-30':id.startsWith('gpt-6-sol')||id.startsWith('gpt-6-luna')?'2026-09-22':'2026-09-21'}};
 }
 
 const imageRates={

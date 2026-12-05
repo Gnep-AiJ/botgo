@@ -12,7 +12,7 @@
 
 迁移：`0031_web_chat_cancellation.sql`、`0032_web_chat_images.sql`，均为追加结构，不改历史账本、路由或账户余额。回滚旧 Worker 可保留新增结构与媒体，但回滚期间不执行新媒体清理。
 
-2026-10-09 自动生图验收：限额 Test Key 通过真实 BotGo 处理器 + Kedaya GPT-6.1 Sol，web_search 与 generate_image 同时注入。问候只返回文字；绘图请求返回原生函数调用，随后 gpt-image-2.5-sunburst /images/generations 返回 HTTP 200，medium PNG 已通过私有保存和读回。证据在 artifacts/verification/web-chat/auto-images/probe.json；账本/R2 为本地隔离环境，不等同正式登录账号付费验收。
+2026-10-09 自动生图验收：限额 Test Key 通过真实 BotGo 处理器 + 上游 GPT-6.1 Sol，web_search 与 generate_image 同时注入。问候只返回文字；绘图请求返回原生函数调用，随后 gpt-image-2.5-sunburst /images/generations 返回 HTTP 200，medium PNG 已通过私有保存和读回。证据在 artifacts/verification/web-chat/auto-images/probe.json；账本/R2 为本地隔离环境，不等同正式登录账号付费验收。
 
 此前证据分层：限额测试 Key 真实生图返回 HTTP 200、PNG 682100 字节、input_tokens 17 / output_tokens 272；原价格快照与配置读回 `artifacts/verification/web-chat/images/image-routes.json`。SQLite/R2 fixtures 验证真实处理器的计费、加密、归属、保存、下载、取消、失败和清理；Chrome 通过真实 HTTP 流验证交互。正式账号/正式上游 Key 尚需登录后的付费请求验收，未将测试 Key 安装到生产。
 

@@ -187,7 +187,7 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   if(imageTool&&(channel!=='web_chat'||body.tools!==undefined))return reply({error:'生图工具来源无效。'},400);
   if(body.n!==undefined&&body.n!==1) return reply({error:'每次请求只支持一个结果。'},400);
   const desktopSearchTool=channel!=='web_chat'&&hasDesktopSearchTool(body.tools);
-  const desktopAutoWebSearch=channel==='desktop_opencode'&&typeof taskId==='string'&&taskId.startsWith('hermes_')&&effectiveProtocol==='responses'&&Array.isArray(body.tools)&&body.tools.length>0&&!desktopSearchTool&&!body.tools.some(t=>t?.type==='function'&&t?.name==='web_search')&&(body.tool_choice===undefined||body.tool_choice==='auto')&&pool.some(c=>supportsWebSearch(c,agentRoute));
+  const desktopAutoWebSearch=channel==='desktop_opencode'&&typeof taskId==='string'&&/^(?:agent_|[a-z]{6}_[a-f0-9]{64}$)/.test(taskId)&&effectiveProtocol==='responses'&&Array.isArray(body.tools)&&body.tools.length>0&&!desktopSearchTool&&!body.tools.some(t=>t?.type==='function'&&t?.name==='web_search')&&(body.tool_choice===undefined||body.tool_choice==='auto')&&pool.some(c=>supportsWebSearch(c,agentRoute));
   const price=model.price;
   const upstreamModel=model.upstream_id;
   const snapshot={requestedModel,billingModel:model.id,selectedModel:billingModel||model.id,requestPurpose:autoReview?'auto_review':'task',upstreamModel,profileId:null,attempts:[],price,revision:model.revision,multiplierPpm:model.multiplier_ppm??data.settings.multiplier_ppm,usdCnyPpm:data.settings.usd_cny_ppm,settingsRevision:data.settings.revision,

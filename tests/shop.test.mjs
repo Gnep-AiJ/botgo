@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createShopRuntime } from './fixtures/shop-runtime.mjs';
 
 const runtime = await createShopRuntime();
@@ -90,6 +91,8 @@ try {
   const staffOrders = await (await call('/admin/shop/orders', admin)).json();
   assert.equal(buyerOrders.orders[0].productName, 'ChatGPT Plus');
   assert.equal(staffOrders.orders[0].productName, 'ChatGPT Plus · 菲律宾区');
+  assert.match(staffOrders.supplierPortalUrl || '', /^https:\/\//);
+  assert.equal(fs.readFileSync('shop.html', 'utf8').includes('yunshutoken'), false, 'public shop HTML must not expose supplier domain');
   assert.equal(balance(), 0);
   assert.equal(runtime.db.prepare("SELECT credit_remainder_micros FROM accounts WHERE id = 'fixture-a'").get().credit_remainder_micros, 25);
   assert.equal((await call('/shop/orders', buyer, { ...input, productId: 'FIXTURE-GO' })).status, 409);

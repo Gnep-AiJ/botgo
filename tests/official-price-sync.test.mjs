@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { parseOpenAIModelMarkdown, parseClaudeModelMarkdown, parseGrokModelMarkdown, fetchClaudeModel, fetchGrokModel, supportsOfficialSync, verifiedOfficialModel, refreshCachedOfficialPrices, syncActiveOfficialPrices, PRICE_AI_MODEL } from '../worker/src/official-price-sync.js';
+import { officialModel } from '../worker/src/official-pricing.js';
 import { costMicros } from '../worker/src/metering.js';
 
 const textDoc = `# GPT-6 Test
@@ -70,6 +71,29 @@ Model ID: \`gpt-image-3\`
 
 assert.equal(parseOpenAIModelMarkdown(textDoc, 'gpt-6-test').price.output, 10);
 assert.deepEqual(parseOpenAIModelMarkdown(textDoc, 'gpt-6-test').limit, {context:1050000,output:128000});
+const proseLongDoc = textDoc
+  .replace('# GPT-6 Test', '# GPT-6.2 Sol')
+  .replace('Model ID: `gpt-6-test`', 'Model ID: `gpt-6.2-sol`')
+  .replace('- Prompts with more than 272K input tokens are priced at 2x input and cache rates and 1.5x output for the full request.', '- For requests with more than 272K input tokens, input and cache rates double and output costs 1.5 times the short-context rate for the full request.');
+const parsed62 = parseOpenAIModelMarkdown(proseLongDoc, 'gpt-6.2-sol');
+assert.equal(parsed62.price.longThreshold, 272000);
+assert.equal(parsed62.price.longInput, 2);
+assert.equal(parsed62.price.longOutput, 1.5);
+const apiPromptLongDoc = textDoc.replace('- Prompts with more than', '- API prompts with more than');
+assert.equal(parseOpenAIModelMarkdown(apiPromptLongDoc, 'gpt-6-test').price.longThreshold, 272000);
+const unknownLongDoc = textDoc.replace('- Prompts with more than 272K input tokens are priced at 2x input and cache rates and 1.5x output for the full request.', '- Requests with more than 272K input tokens use custom tiered pricing.');
+assert.equal(parseOpenAIModelMarkdown(unknownLongDoc, 'gpt-6-test'), null, 'unrecognized long-context wording must fail closed');
+for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol']) {
+  const pinned = officialModel(id);
+  assert.equal(pinned.price.longThreshold, 272000, `${id} built-in rate must include 272K threshold`);
+  assert.equal(pinned.price.longInput, 2, `${id} built-in rate must double input/cache above 272K`);
+  assert.equal(pinned.price.longOutput, 1.5, `${id} built-in rate must apply 1.5x output above 272K`);
+}
+const solSnapshot = { price: officialModel('gpt-6.2-sol').price, multiplierPpm: 1000000, usdCnyPpm: 1000000 };
+assert.equal(costMicros({ input_tokens: 272000, output_tokens: 1000 }, solSnapshot), 554000, '272K exact stays on standard tier');
+assert.equal(costMicros({ input_tokens: 272001, output_tokens: 1000 }, solSnapshot), 1103004, '>272K doubles input and scales output 1.5x');
+const astraSnapshot = { price: officialModel('gpt-6.2-astra').price, multiplierPpm: 1000000, usdCnyPpm: 1000000 };
+assert.equal(costMicros({ input_tokens: 272001, output_tokens: 1000, input_tokens_details: { cached_tokens: 200000 } }, astraSnapshot), 1372016, 'gpt-6.2-astra >272K doubles both uncached and cached input and scales output 1.5x');
 assert.equal(parseOpenAIModelMarkdown(imageDoc, 'gpt-image-3').imagePrice.imageOutput, 30);
 assert.equal(parseOpenAIModelMarkdown(textDoc, 'gpt-6-other'), null, 'a different official ID cannot inherit a price');
 assert.equal(parseOpenAIModelMarkdown(textDoc.replace('| Cache writes | $2.5 | 1M tokens |', ''), 'gpt-6-test'), null, 'incomplete prices cannot be imported');

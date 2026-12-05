@@ -93,9 +93,10 @@ try{
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agent_route_members WHERE model_id='gpt-5.6-terra'").get().n,1);
   assert.equal((await call('PUT','/admin/model-services/gpt-5.6-terra/multiplier',{multiplierPpm:500000})).status,200);
   assert.equal(db.prepare("SELECT multiplier_ppm FROM model_catalog WHERE id='gpt-5.6-terra'").get().multiplier_ppm,500000);
+  assert.equal((await call('POST','/admin/model-services/import',{profileId,modelId:'gpt-5.6-terra',protocol:'chat'})).status,200);
+  assert.equal(db.prepare("SELECT multiplier_ppm FROM model_catalog WHERE id='gpt-5.6-terra'").get().multiplier_ppm,500000,'reimporting an active model preserves its custom multiplier');
   assert.equal((await call('PUT','/admin/model-services/gpt-5.6-terra/multiplier',{multiplierPpm:null})).status,200);
   assert.equal(db.prepare("SELECT multiplier_ppm FROM model_catalog WHERE id='gpt-5.6-terra'").get().multiplier_ppm,null);
-  assert.equal((await call('POST','/admin/model-services/import',{profileId,modelId:'gpt-5.6-terra',protocol:'chat'})).status,200);
   assert.equal(db.prepare("SELECT name FROM model_catalog WHERE id='gpt-5.6-terra'").get().name,officialModel('gpt-5.6-terra').name);
   assert.equal((await call('POST','/admin/model-services/import',{profileId,modelId:'grok-4.6',protocol:'chat'})).status,200);
   assert.equal(db.prepare("SELECT name,multiplier_ppm FROM model_catalog WHERE id='grok-4.6'").get().name,officialModel('grok-4.6').name);

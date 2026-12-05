@@ -1,7 +1,7 @@
 const {app,BrowserWindow}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const root=path.resolve(__dirname,'..'),phase=process.argv.includes('--before')?'before':process.argv.includes('--release')?'release':'after';
-const webRoot=phase==='release'?path.join(root,'artifacts/verification/hermes-capabilities-20261023/site-release'):root;
+const webRoot=phase==='release'?path.join(root,'dist'):root;
 const csp=phase==='release'?fs.readFileSync(path.join(webRoot,'_headers'),'utf8').match(/^  Content-Security-Policy: (.+)$/m)?.[1]:null;
 const out=path.join(root,'artifacts/verification/botgo-web-refresh-20261024',phase);
 fs.mkdirSync(out,{recursive:true});app.setPath('userData',path.join(out,'browser'));

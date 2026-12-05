@@ -74,16 +74,29 @@ assert.equal(current(), '1.3.7');
 
 console.log('Desktop release publication: downgrade, unsupported version, size mismatch, current metadata and idempotency passed');
 
-const hermesId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const agentId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 db.prepare('INSERT INTO desktop_releases(id,version,platform,object_key,file_name,size_bytes,sha256,status) VALUES(?,?,?,?,?,?,?,?)')
-  .run(hermesId, '2.0.0-preview.1', 'win-x64-hermes', 'hermes/preview.exe', 'BotGo-Hermes.exe', 100, 'a'.repeat(64), 'draft');
-assert.equal((await publish(hermesId)).status, 200);
+  .run(agentId, '2.0.0-preview.1', 'win-x64-agent', 'agent/preview.exe', 'BotGo-Agent.exe', 100, 'a'.repeat(64), 'draft');
+assert.equal((await publish(agentId)).status, 200);
 assert.equal(db.prepare("SELECT version FROM desktop_releases WHERE platform='win-x64' AND status='published'").get().version, '1.3.7');
 const channelRelease = async engine => handlePlatformRoute(new Request('https://botgo.win/api/desktop/releases/current', { headers: { 'x-botgo-client-engine': engine } }), env, '/desktop/releases/current', helpers);
-const hermesRelease = await (await channelRelease('hermes')).json();
-assert.equal(hermesRelease.engine, 'hermes');
-assert.equal(hermesRelease.release.version, '2.0.0-preview.1');
-assert.equal(hermesRelease.release.engine, 'hermes');
+const agentRelease = await (await channelRelease('agent')).json();
+assert.equal(agentRelease.engine, 'agent');
+assert.equal(agentRelease.release.version, '2.0.0-preview.1');
+assert.equal(agentRelease.release.engine, 'agent');
 assert.equal((await (await channelRelease('opencode')).json()).release.version, '1.3.7');
 assert.equal((await channelRelease('unknown')).status, 400);
-console.log('Hermes/OpenCode release channels remain independent');
+// A prior non-legacy platform row remains reachable via the neutral agent channel and retires cleanly on next publish.
+const legacyPreviewId = '11111111-2222-4333-8444-555555555555';
+db.prepare("UPDATE desktop_releases SET status='retired' WHERE id=?").run(agentId);
+db.prepare('INSERT INTO desktop_releases(id,version,platform,object_key,file_name,size_bytes,sha256,status) VALUES(?,?,?,?,?,?,?,?)')
+  .run(legacyPreviewId, '2.0.0-preview.2', 'win-x64-prior', 'prior/preview.exe', 'BotGo-Prior.exe', 100, 'a'.repeat(64), 'published');
+assert.equal((await (await channelRelease('agent')).json()).release.version, '2.0.0-preview.2');
+assert.equal((await (await channelRelease('prior')).json()).release.version, '2.0.0-preview.2');
+const nextAgentId = '22222222-3333-4444-8555-666666666666';
+db.prepare('INSERT INTO desktop_releases(id,version,platform,object_key,file_name,size_bytes,sha256,status) VALUES(?,?,?,?,?,?,?,?)')
+  .run(nextAgentId, '2.0.0-preview.3', 'win-x64-agent', 'agent/preview3.exe', 'BotGo-Agent.exe', 100, 'a'.repeat(64), 'draft');
+assert.equal((await publish(nextAgentId)).status, 200);
+assert.equal(db.prepare('SELECT status FROM desktop_releases WHERE id=?').get(legacyPreviewId).status, 'retired');
+assert.equal((await (await channelRelease('prior')).json()).release.version, '2.0.0-preview.3');
+console.log('BotGo Agent and legacy release channels remain independent');

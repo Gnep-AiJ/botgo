@@ -144,7 +144,7 @@ try{
   assert.equal(session.models.find(m=>m.id==='gpt-5.6-terra')?.webSearch,true,'Responses GPT models report native webSearch capability to desktop');
   assert.equal(session.models.find(m=>m.id==='gpt-5.6-sol')?.webSearch,false,'Chat protocol models report webSearch=false');
   // Desktop clients can invoke native Responses hosted tools (web_search, code_interpreter) directly;
-  // BotGo Agent (hermes_*) also auto-receives native web_search when no web_search tool is declared.
+  // BotGo Agent (agent_*) also auto-receives native web_search when no web_search tool is declared.
   let capturedResponsesBody=null;
   globalThis.fetch=async(url,init)=>{
     assert.equal(url,'https://upstream.invalid/v1/responses');
@@ -155,9 +155,9 @@ try{
   assert.equal(explicitSearch.status,200);await explicitSearch.text();await Promise.all(jobs);
   assert.ok(capturedResponsesBody.tools.some(t=>t.type==='web_search')&&capturedResponsesBody.tools.some(t=>t.type==='code_interpreter'));
   capturedResponsesBody=null;
-  const hermesAutoSearch=await handleOpenCode(new Request('https://botgo.test/opencode/v1/responses',{method:'POST',headers:{authorization:'Bearer '+session.key,'x-botgo-task-id':'hermes_auto_search_test'},body:JSON.stringify({model:'gpt-5.6-terra',input:'search today weather',tools:[{type:'function',name:'read_file',parameters:{type:'object',properties:{}}}]})}),env,ctx,'/opencode/v1/responses');
-  assert.equal(hermesAutoSearch.status,200);await hermesAutoSearch.text();await Promise.all(jobs);
-  assert.ok(capturedResponsesBody.tools.some(t=>t.type==='web_search'),'Hermes Responses requests auto-gain native web_search when no search tool is declared');
+  const agentAutoSearch=await handleOpenCode(new Request('https://botgo.test/opencode/v1/responses',{method:'POST',headers:{authorization:'Bearer '+session.key,'x-botgo-task-id':'agent_auto_search_test'},body:JSON.stringify({model:'gpt-5.6-terra',input:'search today weather',tools:[{type:'function',name:'read_file',parameters:{type:'object',properties:{}}}]})}),env,ctx,'/opencode/v1/responses');
+  assert.equal(agentAutoSearch.status,200);await agentAutoSearch.text();await Promise.all(jobs);
+  assert.ok(capturedResponsesBody.tools.some(t=>t.type==='web_search'),'BotGo Agent Responses requests auto-gain native web_search when no search tool is declared');
   const blockedChatHosted=await handleOpenCode(new Request('https://botgo.test/opencode/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+session.key,'x-botgo-task-id':'desktop-chat-bad-tool'},body:JSON.stringify({model:'gpt-5.6-sol',messages:[{role:'user',content:'hi'}],tools:[{type:'web_search'}]})}),env,ctx,'/opencode/v1/chat/completions');
   assert.equal(blockedChatHosted.status,400,'Responses-only hosted tools are rejected on chat protocol');
   assert.equal(JSON.stringify(session).includes('fixture-upstream-secret'),false,'upstream key never reaches client');

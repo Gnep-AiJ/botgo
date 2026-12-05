@@ -164,7 +164,7 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     const member=await env.DB.prepare('SELECT profile_id FROM agent_route_members WHERE model_id=? AND profile_id=?').bind(id,profileId).first();
     const statements=[];
     if(!current)statements.push(env.DB.prepare('INSERT INTO model_catalog(id,name,upstream_id,price_json,enabled,web_enabled,agent_enabled,multiplier_ppm) VALUES(?,?,?,?,1,0,1,NULL)').bind(id,official.name,id,JSON.stringify(official.price)));
-    else statements.push(env.DB.prepare('UPDATE model_catalog SET name=?,upstream_id=?,price_json=?,enabled=1,web_enabled=0,agent_enabled=1,multiplier_ppm=NULL,archived=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(official.name,id,JSON.stringify(official.price),id));
+    else statements.push(env.DB.prepare('UPDATE model_catalog SET name=?,upstream_id=?,price_json=?,enabled=1,web_enabled=0,agent_enabled=1,archived=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(official.name,id,JSON.stringify(official.price),id));
     if(!route)statements.push(env.DB.prepare('INSERT INTO agent_model_routes(model_id,profile_id,protocol,enabled,verified_at) VALUES(?,?,?,1,CURRENT_TIMESTAMP)').bind(id,profileId,protocol));
     else statements.push(env.DB.prepare('UPDATE agent_model_routes SET enabled=1,verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE model_id=?').bind(id));
     if(member)statements.push(env.DB.prepare('UPDATE agent_route_members SET upstream_model_id=?,enabled=1,verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE model_id=? AND profile_id=?').bind(id,id,profileId));

@@ -7,10 +7,10 @@ const call=(path,method='GET',body)=>handleWebChat(new Request('https://botgo.te
 const drain=async()=>{while(jobs.length)await Promise.all(jobs.splice(0));};
 const balance=()=>db.prepare("SELECT credit_balance*10000+credit_remainder_micros AS n FROM accounts WHERE id='fixture-a'").get().n;
 try{
- const supported={baseUrl:'https://kedaya.ai/v1',upstreamModelId:'gpt-6.1-sol'},route={protocol:'responses'};
+ const supported={baseUrl:'https://upstream.invalid/v1',upstreamModelId:'gpt-6.1-sol'},route={protocol:'responses'};
  assert.ok(supportsWebSearch(supported,route));
  for(const ok of [{upstreamModelId:'gpt-6.2-sol'},{upstreamModelId:'gpt-6.2-astra'},{upstreamModelId:'grok-4.7'},{baseUrl:'https://api.openai.com/v1',upstreamModelId:'gpt-6.2-sol'}])assert.equal(supportsWebSearch({...supported,...ok},route),true);
- for(const bad of [{baseUrl:'http://kedaya.ai/v1'},{upstreamModelId:'claude-opus-5-5'},{upstreamModelId:'gpt-image-2.6-sunburst'},{baseUrl:'https://kedaya.ai@other.invalid/v1'},{baseUrl:'https://kedaya.ai/other'},{baseUrl:'https://kedaya.ai/v1?foo=1'}])assert.equal(supportsWebSearch({...supported,...bad},route),false);
+ for(const bad of [{baseUrl:'http://upstream.invalid/v1'},{upstreamModelId:'claude-opus-5-5'},{upstreamModelId:'gpt-image-2.6-sunburst'},{baseUrl:'https://upstream.invalid@other.invalid/v1'},{baseUrl:'https://upstream.invalid/other'},{baseUrl:'https://upstream.invalid/v1?foo=1'}])assert.equal(supportsWebSearch({...supported,...bad},route),false);
  assert.equal(supportsWebSearch(supported,{protocol:'chat'}),false);
  assert.equal(isAllowedDesktopTool({type:'web_search'},'responses'),true);
  assert.equal(isAllowedDesktopTool({type:'code_interpreter'},'responses'),true);

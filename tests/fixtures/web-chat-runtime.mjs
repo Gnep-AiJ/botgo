@@ -41,7 +41,7 @@ export async function createWebChatRuntime({searchFixture=false,imagesFixture=fa
   if(imagesFixture){
     env.DESKTOP_RELEASES={async put(key,value){media.set(key,new Uint8Array(value));return {key};},async get(key){const bytes=media.get(key);return bytes?{size:bytes.length,async arrayBuffer(){return bytes.slice().buffer;}}:null;},async delete(key){media.delete(key);}};
   }
-  const baseUrl=searchFixture?'https://kedaya.ai/v1':'https://upstream.invalid/v1';
+  const baseUrl='https://upstream.invalid/v1';
   db.prepare('INSERT INTO upstream_profiles(id,name,base_url,api_key_ciphertext,api_key_iv,key_hint) VALUES(?,?,?,?,?,?)').run('fixture-p', 'fixture', baseUrl, secret.ciphertext, secret.iv, 'fixture');
   if(imagesFixture){db.prepare("INSERT INTO image_model_routes(model_id,name,profile_id,upstream_model_id,billing_model_id,price_json,enabled,verified_at) VALUES('gpt-image-2.5-sunburst','Sunburst','fixture-p','gpt-image-2.5-sunburst','gpt-image-2.5-sunburst',?,1,CURRENT_TIMESTAMP)").run(JSON.stringify({textInput:5,textCached:1.25,imageInput:8,imageCached:2,imageOutput:30}));db.exec("UPDATE metering_settings SET default_image_model='gpt-image-2.5-sunburst'");}
   const models = searchFixture?[MODEL_SEEDS[0],{...MODEL_SEEDS[1],id:'gpt-6.1-sol',name:'GPT-6.1 Sol'}]:MODEL_SEEDS.slice(0, 2);

@@ -342,8 +342,16 @@
     const read = ++manageRead;
     message('manage-status', '正在读取订单…');
     try {
-      const { orders } = await api('/admin/shop/orders');
+      const { orders, supplierPortalUrl } = await api('/admin/shop/orders');
       if (read !== manageRead || !manageDialog.open) return;
+      const supplier = $('manage-supplier');
+      if (supplier && typeof supplierPortalUrl === 'string' && /^https:\/\//.test(supplierPortalUrl)) {
+        supplier.href = supplierPortalUrl;
+        supplier.hidden = false;
+      } else if (supplier) {
+        supplier.removeAttribute('href');
+        supplier.hidden = true;
+      }
       $('manage-rows').replaceChildren(...orders.map(manageRow));
       message('manage-status', ok || (orders.length ? '' : '暂无发货订单。'));
     } catch (error) {
@@ -387,6 +395,8 @@
     manageRead++;
     resetManageForm();
     $('manage-rows').replaceChildren();
+    const supplier = $('manage-supplier');
+    if (supplier) { supplier.removeAttribute('href'); supplier.hidden = true; }
   });
 
   for (const dialog of document.querySelectorAll('.shop-dialog')) {
