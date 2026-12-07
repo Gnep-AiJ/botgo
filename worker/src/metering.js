@@ -19,6 +19,11 @@ export const AUTO_REVIEW_MODEL_ID = 'codex-auto-review';
 export const HOLD_SWEEP_CRON = '*/5 * * * *';
 // Admission estimate for output when the balance cannot cover the worst case.
 const ESTIMATE_OUTPUT_TOKENS = 8192;
+// Tokenizers average ~4 bytes per token for English and ~3 for CJK text; 3.5
+// keeps admission close to real cost without crossing long-context premiums.
+const ESTIMATE_BYTES_PER_TOKEN = 3.5;
+const ESTIMATE_BINARY_PART_TOKENS = 4096;
+const BINARY_PART_TYPES = ['file','input_file','image_url','input_image','input_audio','audio','input_video','video'];
 const yuan = micros => '¥'+(Math.max(0,Math.floor(micros/10000))/100).toFixed(2);
 export const AUTO_REVIEW_BILLING_MODEL_ID = 'gpt-5.6-luna';
 
@@ -214,7 +219,10 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   if(webImages.length&&requestBytes>WEB_CHAT_VISION_PAYLOAD_LIMIT) return reply({error:'附件与上下文合计过大，请减少附件或新建对话。'},413);
   // Compressed PDF/image bytes do not bound visual tokens. Reserve at the
   // declared native context limit for binary input; charge only actual usage.
-  const binaryInput=native&&[...(body.messages||[]),...(Array.isArray(body.input)?body.input:[])].some(message=>Array.isArray(message?.content)&&message.content.some(part=>['file','input_file','image_url','input_image','input_audio','audio','input_video','video'].includes(part?.type)));
+  const nativeBinaryParts=native?[...(body.messages||[]),...(Array.isArray(body.input)?body.input:[])].flatMap(message=>Array.isArray(message?.content)?message.content.filter(part=>BINARY_PART_TYPES.includes(part?.type)):[]):[];
+  const binaryInput=nativeBinaryParts.length>0;
+  // Base64 payloads say nothing about token count; estimate them per part.
+  const estimateTextBytes=Math.max(0,textBytes-nativeBinaryParts.reduce((total,part)=>total+JSON.stringify(part).length,0));
   const contextLimit=native?(nativeModel?.limit?.context||128000):Number.MAX_SAFE_INTEGER;
   // The web handler has already bounded the dimensions of each visual frame.
   const inputBound=binaryInput?contextLimit:Math.min(textBytes+4096+webImages.length*4096,contextLimit);
@@ -225,7 +233,8 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   // admitted on a realistic estimate and holds at most a quarter of what is
   // available, so parallel agent requests still fit. Settlement always charges
   // actual usage up to the balance, independent of the hold.
-  const estimate=Math.min(worstCase,costMicros({input_tokens:binaryInput?Math.min(textBytes+4096,contextLimit):inputBound,output_tokens:Math.min(maxOutput,ESTIMATE_OUTPUT_TOKENS)},holdSnapshot));
+  const estimateInput=Math.min(Math.ceil(estimateTextBytes/ESTIMATE_BYTES_PER_TOKEN)+4096+(nativeBinaryParts.length+webImages.length)*ESTIMATE_BINARY_PART_TOKENS,contextLimit);
+  const estimate=Math.min(worstCase,costMicros({input_tokens:estimateInput,output_tokens:Math.min(maxOutput,ESTIMATE_OUTPUT_TOKENS)},holdSnapshot));
   const funds=await env.DB.prepare('SELECT credit_balance*10000+credit_remainder_micros-billing_reserved_micros AS available,status,billing_blocked FROM accounts WHERE id=?').bind(accountId).first();
   const available=Math.max(0,Number(funds?.available)||0);
   const reserved=Math.min(worstCase,Math.max(estimate,Math.floor(available/4)));

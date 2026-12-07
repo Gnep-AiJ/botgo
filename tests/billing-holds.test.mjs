@@ -52,6 +52,15 @@ try{
   assert.match(emptyBody.error,/可用余额 ¥0\.01/,'402 explains the available balance');
   assert.equal(emptyBody.code,'BILLING_UNAVAILABLE');
 
+  // A long agent context (~900 KB ≈ 225k tokens) must be estimated from
+  // tokens, not raw bytes: bytes-as-tokens crossed the long-context premium and
+  // demanded ~¥19 from a ¥5 account whose real cost is a fraction of that.
+  sql.prepare("INSERT INTO accounts(id,email,password_hash,credit_balance) VALUES('long','long@example.invalid','unused',500)").run();
+  const longBody={model:model.id,messages:[{role:'user',content:'x'.repeat(900000)}]};
+  const longContext=await meteredProxy(new Request('https://botgo.test/x',{method:'POST'}),env,ctx,{accountId:'long',channel:'web_chat',body:longBody,upstream});
+  assert.equal(longContext.status,200,'a long context within a ¥5 balance is admitted');await longContext.text();await Promise.all(jobs);
+  assert.ok(lastRow('long').reserved_micros<=5000000,'long-context hold stays within the balance');
+
   // Abandoned holds are returned after 5 minutes, not 10.
   sql.prepare("INSERT INTO metered_requests(id,account_id,channel,model,snapshot,reserved_micros,created_at) VALUES('stale','rich','web_chat',?,'{}',1000,datetime('now','-6 minutes'))").run(model.id);
   await releaseExpiredRequests(env);
