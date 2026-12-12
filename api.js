@@ -129,10 +129,10 @@
     empty.hidden = true;
     wrap.hidden = false;
     $('keys-tbody').innerHTML = keys.map((k) => `<tr>
-      <td><strong>${esc(k.label)}</strong></td>
-      <td><code class="api-key-code">${esc(k.key_prefix)}</code></td>
-      <td>${esc(formatTime(k.last_used_at))}</td>
-      <td class="api-right"><button type="button" class="api-btn api-btn--danger" data-revoke-key="${esc(k.id)}">撤销</button></td>
+      <td class="api-key-name"><strong>${esc(k.label)}</strong></td>
+      <td class="api-key-prefix"><code class="api-key-code">${esc(k.key_prefix)}</code></td>
+      <td class="api-key-used">${esc(formatTime(k.last_used_at))}</td>
+      <td class="api-key-action api-right"><button type="button" class="api-btn api-btn--danger" data-revoke-key="${esc(k.id)}">撤销</button></td>
     </tr>`).join('');
     document.querySelectorAll('[data-revoke-key]').forEach((btn) => {
       btn.addEventListener('click', () => revokeKey(btn.dataset.revokeKey, btn));

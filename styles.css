@@ -231,8 +231,17 @@ footer{border-color:var(--line)}
  .hero-art .robot{width:min(52vw,220px);max-height:36%;bottom:74px}
 }
 @media(min-width:601px) and (max-width:1024px){
- .site-header nav a,.site-header nav button{min-width:44px;min-height:44px;padding:0 6px}
+ .site-header{padding:0 20px;gap:12px}
+ .site-header nav{gap:clamp(10px,2vw,24px)}
+ .site-header nav a,.site-header nav button{min-width:44px;min-height:44px;padding:0 6px;white-space:nowrap;font-size:.84rem}
+ .header-auth{flex-shrink:0}
+ .header-cta{white-space:nowrap;flex-shrink:0;padding:8px 14px}
  footer button{min-height:44px;display:inline-flex;align-items:center}
+}
+@media(max-width:400px){
+ .site-header{padding:10px 14px}
+ .site-header nav{gap:4px}
+ .site-header nav a,.site-header nav button{min-width:36px;font-size:.74rem}
 }
 @media(prefers-reduced-motion:reduce){.client-preview-tabs button{transition:none}}
 

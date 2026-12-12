@@ -4,6 +4,7 @@
   --api-soft: #eef6fc;
   --api-border: #d5e3ee;
   min-height: 100vh;
+  overflow-x: clip;
   background: radial-gradient(ellipse at 90% 8%, #dceefc 0%, transparent 40rem),
     linear-gradient(180deg, #eef7ff 0%, #f7fbff 58%, #eaf4fc 100%);
 }
@@ -23,6 +24,7 @@
   width: min(100% - 64px, 1120px);
   margin: 26px auto 64px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 
@@ -33,6 +35,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 24px;
+  min-width: 0;
+  max-width: 100%;
   padding: 26px 34px;
   background: #dceffc;
   border: 1px solid #bcd9ed;
@@ -46,6 +50,9 @@
   z-index: -1;
   background: linear-gradient(100deg, #f3f9ff 14%, #e2f1ffeb 58%, #b9dcf660 100%),
     url("./assets/botgo-city-clean-v2.webp") center 58% / cover;
+}
+.api-hero-copy {
+  min-width: 0;
 }
 .api-hero-copy h1 {
   margin: 0 0 6px;
@@ -63,11 +70,15 @@
   flex-wrap: wrap;
   align-items: stretch;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 .api-endpoint,
 .api-balance-bar {
   display: grid;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 15px;
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid #c5deef;
@@ -103,6 +114,8 @@
 }
 
 .api-panel {
+  min-width: 0;
+  max-width: 100%;
   padding: 22px 26px;
   background: var(--api-surface);
   border: 1px solid var(--api-border);
@@ -115,7 +128,12 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
   margin-bottom: 16px;
+}
+.api-panel-head > div {
+  min-width: 0;
+  max-width: 100%;
 }
 .api-panel-head h2 {
   margin: 0;
@@ -126,6 +144,7 @@
   margin: 4px 0 0;
   font-size: 0.84rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .api-create-form {
@@ -209,7 +228,12 @@
 .api-status[data-error="true"] { color: #b42832; }
 .api-copy-hint { font-size: 0.84rem; color: var(--api-action); font-weight: 600; }
 
-.api-table-wrap { overflow-x: auto; }
+.api-table-wrap {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 .api-image-wrap { margin-top: 16px; }
 .api-table {
   width: 100%;
@@ -296,14 +320,19 @@
 }
 .api-code-box {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   background: #102436;
   color: #e6f2ff;
   border-radius: 12px;
-  padding: 16px 76px 16px 18px;
-  overflow-x: auto;
+  overflow: hidden;
 }
 .api-code-box pre {
   margin: 0;
+  padding: 16px 76px 16px 18px;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   font-family: Consolas, "SFMono-Regular", Menlo, monospace;
   font-size: 0.84rem;
   line-height: 1.6;
@@ -333,12 +362,91 @@
 .api-footer a { text-decoration: none; }
 .api-footer a:hover { text-decoration: underline; }
 
-@media (max-width: 760px) {
-  .api-main { width: calc(100% - 28px); margin-top: 18px; }
-  .api-hero { flex-direction: column; align-items: stretch; padding: 22px 20px; }
-  .api-panel { padding: 18px 16px; }
+@media (max-width: 960px) {
+  .api-main { width: calc(100% - 40px); }
+  .api-hero { flex-direction: column; align-items: stretch; gap: 18px; padding: 24px; }
+  .api-hero-side { width: 100%; }
+  .api-endpoint { flex: 1 1 280px; }
+  .api-balance-bar { justify-content: space-between; }
+}
+
+@media (max-width: 640px) {
+  .api-page .site-header { padding: 10px 16px; }
+  .api-page .site-header .header-auth { max-width: none; }
+  .api-main { width: calc(100% - 24px); margin: 16px auto 44px; gap: 16px; }
+  .api-hero { padding: 20px 16px; border-radius: 16px; gap: 14px; }
+  .api-hero-copy h1 { font-size: 1.65rem; }
+  .api-hero-copy p { font-size: 0.9rem; }
+  .api-hero-side { flex-direction: column; gap: 10px; }
+  .api-endpoint,
+  .api-balance-bar { width: 100%; flex: none; padding: 11px 13px; border-radius: 12px; }
+  .api-endpoint-row { justify-content: space-between; gap: 8px; }
+  .api-endpoint code { flex: 1; min-width: 0; font-size: 0.8rem; overflow-wrap: anywhere; }
+  .api-panel { padding: 16px 14px; border-radius: 15px; }
+  .api-panel-head { gap: 10px; margin-bottom: 14px; }
   .api-create-form { width: 100%; }
-  .api-create-form input { flex: 1; min-width: 0; }
-  .api-signin-box, .api-secret-banner { flex-direction: column; align-items: flex-start; }
-  .api-endpoint code { font-size: 0.8rem; word-break: break-all; }
+  .api-create-form input { flex: 1; min-width: 0; min-height: 42px; font-size: 16px; }
+  .api-create-form .api-btn { min-height: 42px; }
+  .api-signin-box,
+  .api-secret-banner { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; }
+  .api-signin-box .api-btn,
+  .api-secret-banner .api-btn { width: 100%; min-height: 40px; }
+  .api-tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .api-tabs button { min-height: 38px; padding: 0 6px; font-size: 0.82rem; white-space: nowrap; }
+  .api-code-box pre { padding: 48px 14px 14px; font-size: 0.78rem; }
+  .api-code-copy { top: 10px; right: 10px; }
+
+  .api-keys-table,
+  .api-keys-table tbody { display: block; width: 100%; }
+  .api-keys-table thead { display: none; }
+  .api-keys-table tbody { display: grid; gap: 10px; }
+  .api-keys-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name action"
+      "prefix action"
+      "used used";
+    align-items: center;
+    gap: 4px 10px;
+    padding: 12px;
+    border: 1px solid var(--api-border);
+    border-radius: 12px;
+    background: #fbfdff;
+  }
+  .api-keys-table td { display: block; padding: 0; border: 0; min-width: 0; }
+  .api-key-name { grid-area: name; font-size: 0.94rem; overflow-wrap: anywhere; }
+  .api-key-prefix { grid-area: prefix; }
+  .api-key-used {
+    grid-area: used;
+    font-size: 0.78rem;
+    color: var(--muted);
+    padding-top: 6px;
+    margin-top: 4px;
+    border-top: 1px dashed #e2ecf4;
+  }
+  .api-key-used::before { content: "最近使用："; }
+  .api-key-action { grid-area: action; text-align: right; }
+  .api-btn--danger { min-height: 36px; padding: 0 12px; }
+
+  .api-table:not(.api-keys-table) th {
+    padding: 9px 7px;
+    font-size: 0.74rem;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .api-table:not(.api-keys-table) td { padding: 11px 7px; font-size: 0.83rem; }
+  .api-table:not(.api-keys-table) th:last-child,
+  .api-table:not(.api-keys-table) td:last-child { text-align: right; white-space: nowrap; }
+  .api-model-cell strong { font-size: 0.86rem; overflow-wrap: anywhere; }
+  .api-model-id { font-size: 0.74rem; text-align: left; overflow-wrap: anywhere; word-break: break-word; }
+  .api-price-cell { font-size: 0.8rem; line-height: 1.35; }
+  .api-price-cell small { font-size: 0.72rem; }
+  .api-mult-pill { min-width: 44px; justify-content: center; padding: 3px 8px; font-size: 0.82rem; }
+
+  .api-footer {
+    padding: 18px 16px calc(28px + env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+    gap: 12px 18px;
+  }
 }
