@@ -134,14 +134,15 @@ async function releaseUpstreamLease(env,requestId,profileId=null) {
   const statement=env.DB.prepare(`UPDATE upstream_leases SET state='released',released_at=CURRENT_TIMESTAMP WHERE request_id=? AND state='active'${suffix}`);
   await (profileId?statement.bind(requestId,profileId):statement.bind(requestId)).run();
 }
-async function acquireUpstreamLease(env,requestId,accountId,profileId) {
+async function acquireUpstreamLease(env,requestId,accountId,profileId,apiKeyId=null) {
   const id=crypto.randomUUID();
   try {
-    await env.DB.prepare("INSERT INTO upstream_leases(id,request_id,account_id,profile_id,expires_at) VALUES(?,?,?,?,datetime('now','+5 minutes'))")
-      .bind(id,requestId,accountId,profileId).run();
+    await env.DB.prepare("INSERT INTO upstream_leases(id,request_id,account_id,profile_id,api_key_id,expires_at) VALUES(?,?,?,?,?,datetime('now','+5 minutes'))")
+      .bind(id,requestId,accountId,profileId,apiKeyId).run();
     return {ok:true,id};
   } catch(error) {
     const message=String(error);
+    if(message.includes('API_KEY_CONCURRENCY_LIMIT'))return {ok:false,reason:'api_key'};
     if(message.includes('ACCOUNT_CONCURRENCY_LIMIT'))return {ok:false,reason:'account'};
     if(message.includes('UPSTREAM_CAPACITY_LIMIT'))return {ok:false,reason:'capacity'};
     throw error;
@@ -157,10 +158,10 @@ export async function releaseExpiredRequests(env,accountId=null) {
     accountId?expired.bind(accountId):expired
   ]);
 }
-export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstream,candidates,history,billingModel=null,agentRoute=null,taskId=null,nativeWebSearch=false,imageTool=null,webTurnId=null}) {
+export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstream,candidates,history,billingModel=null,agentRoute=null,taskId=null,nativeWebSearch=false,imageTool=null,webTurnId=null,apiKeyId=null,forceProtocol=null,allowNonStream=false}) {
   const startedAt=Date.now();
   let pool=(Array.isArray(candidates)&&candidates.length?candidates:upstream?[upstream]:[]).filter(candidate=>candidate?.profileId&&candidate.baseUrl&&candidate.apiKey);
-  if((channel==='desktop_opencode'||agentRoute) && (!agentRoute || !agentRoute.enabled || agentRoute.model_id!==body.model || !pool.length))return reply({error:'Agent 路由未经验证。'},503);
+  if((channel==='desktop_opencode'||channel==='public_api'||agentRoute) && (!agentRoute || !agentRoute.enabled || agentRoute.model_id!==body.model || !pool.length))return reply({error:'Agent 路由未经验证。'},503);
   // Recover abandoned reservations only after the upstream timeout has elapsed.
   await releaseExpiredRequests(env,accountId);
   if(agentRoute){
@@ -190,7 +191,7 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   }
   if(body.service_tier && !['auto','default'].includes(body.service_tier)) return reply({error:'当前仅支持 Standard 计费。'},400);
   if(body.background || body.previous_response_id) return reply({error:'请发送完整上下文；暂不支持后台任务或上游会话引用。'},400);
-  const effectiveProtocol=agentRoute?agentRoute.protocol:(pool[0]?.protocol||(channel==='web_chat'?'chat':'responses'));
+  const effectiveProtocol=forceProtocol||(agentRoute?agentRoute.protocol:(pool[0]?.protocol||(channel==='web_chat'?'chat':'responses')));
   if(body.tools!==undefined&&(!Array.isArray(body.tools)||channel==='web_chat'||body.tools.some(t=>!isAllowedDesktopTool(t,effectiveProtocol)))) return reply({error:'暂不支持该工具类型。'},400);
   if(nativeWebSearch&&(channel!=='web_chat'||body.tools!==undefined||!pool.every(c=>supportsWebChatSearch(c,agentRoute))))return reply({error:'联网路由未通过验证。'},400);
   if(imageTool&&(channel!=='web_chat'||body.tools!==undefined))return reply({error:'生图工具来源无效。'},400);
@@ -203,10 +204,11 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   const snapshot={requestedModel,billingModel:model.id,selectedModel:billingModel||model.id,requestPurpose:autoReview?'auto_review':'task',upstreamModel,profileId:null,attempts:[],price,revision:model.revision,multiplierPpm:model.multiplier_ppm??data.settings.multiplier_ppm,usdCnyPpm:data.settings.usd_cny_ppm,settingsRevision:data.settings.revision,
     ...(nativeWebSearch||desktopSearchTool||desktopAutoWebSearch?{webSearch:{provider:nativeProvider||'native',protocol:nativeProvider||'responses',toolFee:'not_in_token_estimate'}}:{}),
     ...(channel==='web_chat'&&webTurnId?{webTurnId}:{}),
-    ...(agentRoute?{agentProtocol:agentRoute.protocol,routeRevision:agentRoute.revision,taskId,costPrice:agentRoute.cost_price_json?JSON.parse(agentRoute.cost_price_json):null}: {})};
+    ...(apiKeyId?{apiKeyId}:{}),
+    ...(agentRoute?{agentProtocol:forceProtocol||agentRoute.protocol,routeRevision:agentRoute.revision,taskId,costPrice:agentRoute.cost_price_json?JSON.parse(agentRoute.cost_price_json):null}: {})};
   const requested=body.max_output_tokens??body.max_completion_tokens??body.max_tokens??8192;
   if(!Number.isInteger(requested)||requested<1) return reply({error:'输出上限无效。'},400);
-  const native=channel==='desktop_opencode';
+  const native=channel==='desktop_opencode'||channel==='public_api';
   const cachedNative=native?await env.DB.prepare('SELECT model_json FROM official_model_cache WHERE model_id=?').bind(model.id).first():null;
   const nativeModel=cachedNative?JSON.parse(cachedNative.model_json):native?officialModel(model.id):null;
   const outputLimit=native?(nativeModel?.limit?.output||8192):16384;
@@ -253,8 +255,9 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
     throw error;
   }
   const requestPayload=(candidate,{forceChat=false}={})=>{
-    const chat=forceChat||(agentRoute?agentRoute.protocol:candidate.protocol|| (channel==='web_chat'?'chat':'responses'))==='chat';
-    const payload={...body,model:candidate.upstreamModelId||upstreamModel,stream:true,...(chat?{max_completion_tokens:maxOutput,stream_options:{include_usage:true}}:{max_output_tokens:maxOutput})};
+    const chat=forceChat||(forceProtocol?forceProtocol==='chat':(agentRoute?agentRoute.protocol:candidate.protocol||(channel==='web_chat'?'chat':'responses'))==='chat');
+    const wantsStream=allowNonStream?body.stream===true:true;
+    const payload={...body,model:candidate.upstreamModelId||upstreamModel,stream:wantsStream,...(chat?{max_completion_tokens:maxOutput,...(wantsStream?{stream_options:{include_usage:true}}:{})}:{max_output_tokens:maxOutput})};
     delete payload.service_tier;
     delete payload.max_tokens;
     if(chat){delete payload.max_output_tokens;delete payload.input;}
@@ -297,12 +300,13 @@ export async function meteredProxy(request,env,ctx,{accountId,channel,body,upstr
   if(history?.cancelled)cancelTimer=setTimeout(pollCancellation,1000);
   try { for(const candidate of [...new Map(pool.map(p=>[p.profileId,p])).values()]) {
     if(abort.signal.aborted)break;
-    const lease=await acquireUpstreamLease(env,id,accountId,candidate.profileId);
+    const lease=await acquireUpstreamLease(env,id,accountId,candidate.profileId,apiKeyId);
     if(!lease.ok) {
+      if(lease.reason==='api_key') {await settle(env,id,null,snapshot,'refunded');finish('api_key_capacity');return requestError('该 API Key 并发已达上限（5），请稍后重试。',429,'API_KEY_CONCURRENCY_LIMIT',true,id);}
       if(lease.reason==='account') {await settle(env,id,null,snapshot,'refunded');finish('account_capacity');return requestError('运行中的请求较多，正在等待空闲。',429,'ACCOUNT_CONCURRENCY_LIMIT',true,id);}
       capacityBlocked++;continue;
     }
-    snapshot.profileId=candidate.profileId;snapshot.upstreamModel=candidate.upstreamModelId||upstreamModel;snapshot.protocol=agentRoute?.protocol||candidate.protocol;
+    snapshot.profileId=candidate.profileId;snapshot.upstreamModel=candidate.upstreamModelId||upstreamModel;snapshot.protocol=forceProtocol||agentRoute?.protocol||candidate.protocol;
     snapshot.attempts.push({profileId:candidate.profileId,startedAt:new Date().toISOString()});
     await env.DB.prepare('UPDATE metered_requests SET snapshot=? WHERE id=? AND state=\'reserved\'').bind(JSON.stringify(snapshot),id).run();
     try {

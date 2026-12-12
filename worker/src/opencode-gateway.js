@@ -82,7 +82,7 @@ export async function handleImageGeneration(request,env,identity,options={}){
   if(!['textInput','textCached','imageInput','imageCached','imageOutput'].every(key=>Number.isFinite(imagePrice?.[key])&&imagePrice[key]>0))return reply({error:'生图模型计价配置无效。'},503);
   const upstream=await resolveProfileConfig(env,route.profile_id);if(!upstream)return reply({error:'生图上游不可用。'},503);
   await env.DB.prepare("UPDATE upstream_leases SET state='released',released_at=CURRENT_TIMESTAMP WHERE state='active' AND expires_at<=CURRENT_TIMESTAMP").run();
-  const {settings}=await catalog(env),snapshot={image:true,requestedModel:route.model_id,upstreamModel:route.upstream_model_id,billingModel:route.billing_model_id,profileId:route.profile_id,taskId:options.taskId||null,
+  const {settings}=await catalog(env),snapshot={image:true,requestedModel:route.model_id,upstreamModel:route.upstream_model_id,billingModel:route.billing_model_id,profileId:route.profile_id,taskId:options.taskId||null,apiKeyId:options.apiKeyId||null,
     price:imagePrice,multiplierPpm:route.multiplier_ppm??settings.multiplier_ppm,usdCnyPpm:settings.usd_cny_ppm,settingsRevision:settings.revision,quality,size};
   const maxInput=new TextEncoder().encode(body.prompt).length;
   const reserved=imageCostMicros({input_tokens:maxInput,input_tokens_details:{text_tokens:maxInput},output_tokens:16384,output_tokens_details:{image_tokens:16384}},snapshot);
@@ -90,8 +90,8 @@ export async function handleImageGeneration(request,env,identity,options={}){
       VALUES(?,?,?,?,?,?,'reserved',0)`).bind(id,identity.account_id,channel,route.model_id,JSON.stringify(snapshot),reserved).run();}
   catch(error){if(String(error).includes('UNIQUE'))return requestError('该请求已受理，请刷新对话。',409,'REQUEST_EXISTS',false,id);if(String(error).includes('BILLING_INSUFFICIENT'))return reply({error:'余额不足，请充值后再生成图片。',code:'BILLING_INSUFFICIENT'},402);if(String(error).includes('AGENT_CONCURRENCY_LIMIT'))return reply({error:'当前任务较多，请稍后重试。',code:'AGENT_CONCURRENCY_LIMIT'},429);throw error;}
   const leaseId=crypto.randomUUID();
-  try{await env.DB.prepare("INSERT INTO upstream_leases(id,request_id,account_id,profile_id,expires_at) VALUES(?,?,?, ?,datetime('now','+5 minutes'))").bind(leaseId,id,identity.account_id,route.profile_id).run();}
-  catch(error){await settleImageRequest(env,id,0,null,'refunded','capacity_unavailable');return reply({error:'上游繁忙，请稍后重试。',code:String(error).includes('UPSTREAM_CAPACITY_LIMIT')?'UPSTREAM_CAPACITY_LIMIT':'ACCOUNT_CONCURRENCY_LIMIT'},429);}
+  try{await env.DB.prepare("INSERT INTO upstream_leases(id,request_id,account_id,profile_id,api_key_id,expires_at) VALUES(?,?,?,?,?,datetime('now','+5 minutes'))").bind(leaseId,id,identity.account_id,route.profile_id,options.apiKeyId||null).run();}
+  catch(error){await settleImageRequest(env,id,0,null,'refunded','capacity_unavailable');const errMsg=String(error);const code=errMsg.includes('API_KEY_CONCURRENCY_LIMIT')?'API_KEY_CONCURRENCY_LIMIT':errMsg.includes('UPSTREAM_CAPACITY_LIMIT')?'UPSTREAM_CAPACITY_LIMIT':'ACCOUNT_CONCURRENCY_LIMIT';return reply({error:code==='API_KEY_CONCURRENCY_LIMIT'?'该 API Key 并发已达上限（5），请稍后重试。':'上游繁忙，请稍后重试。',code},429);}
   const abort=new AbortController(),signal=AbortSignal.any([request.signal,abort.signal,AbortSignal.timeout(180000)]);
   let finished=false,cancelTimer,userCancelled=false;
   const checkCancellation=async()=>{if(options.history?.cancelled&&await options.history.cancelled()){userCancelled=true;abort.abort(new DOMException('Cancelled','AbortError'));}signal.throwIfAborted();};

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#eaf6ff">
+  <meta name="description" content="BotGo API 接口、密钥管理与模型价格">
+  <title>API · BotGo</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="./brand.css">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./api.css">
+  <script src="./api.js" defer></script>
+</head>
+<body class="api-page">
+  <a class="skip-link" href="#api-main">跳到正文</a>
+  <header class="site-header">
+    <a class="brand" href="./index.html" aria-label="BotGo 首页">
+      <img class="brand-bot-mark" src="./assets/botgo-header-logo.png" width="292" height="322" alt="">
+      <span>BotGo</span>
+    </a>
+    <nav aria-label="主导航">
+      <a href="./chat.html">对话</a>
+      <a href="./index.html#product">客户端</a>
+      <a href="./shop.html">GPT 商城</a>
+      <a href="./api.html" aria-current="page">API</a>
+    </nav>
+    <div class="header-auth">
+      <a class="header-cta" id="api-account" href="./index.html?panel=account">登录 / 注册</a>
+    </div>
+  </header>
+
+  <main class="api-main" id="api-main">
+    <section class="api-hero" aria-labelledby="api-title">
+      <div class="api-hero-copy">
+        <h1 id="api-title">BotGo API</h1>
+        <p>OpenAI 兼容接口，走账户余额。</p>
+      </div>
+      <div class="api-hero-side">
+        <div class="api-endpoint">
+          <span>Base URL</span>
+          <div class="api-endpoint-row">
+            <code id="api-base-url">https://botgo.win/api/v1</code>
+            <button class="api-btn api-btn--secondary" type="button" id="copy-base-url">复制</button>
+          </div>
+        </div>
+        <div class="api-balance-bar" id="api-balance-bar" hidden>
+          <div>
+            <span>可用余额</span>
+            <strong id="api-balance">—</strong>
+          </div>
+          <a class="api-btn api-btn--primary" href="./index.html?panel=recharge">充值</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="api-panel" aria-labelledby="keys-title">
+      <div class="api-panel-head">
+        <div>
+          <h2 id="keys-title">API Key</h2>
+          <p class="api-meta" id="keys-quota">每账号最多 5 个 · 单 Key 5 并发</p>
+        </div>
+        <form class="api-create-form" id="create-key-form" hidden>
+          <label class="sr-only" for="key-label">Key 名称</label>
+          <input id="key-label" name="label" type="text" maxlength="40" placeholder="名称（可选）" autocomplete="off">
+          <button class="api-btn api-btn--primary" type="submit" id="create-key-btn">创建 Key</button>
+        </form>
+      </div>
+
+      <div class="api-signin-box" id="keys-signin" hidden>
+        <p>登录后创建并管理 API Key。</p>
+        <a class="api-btn api-btn--primary" href="./index.html?panel=account">登录 / 注册</a>
+      </div>
+
+      <div class="api-secret-banner" id="new-key-banner" hidden role="status">
+        <div>
+          <strong>已生成，仅显示一次</strong>
+          <code id="new-key-value"></code>
+        </div>
+        <button class="api-btn api-btn--secondary" type="button" id="copy-new-key">复制</button>
+      </div>
+
+      <p class="api-status" id="keys-status" role="status"></p>
+
+      <div class="api-table-wrap" id="keys-table-wrap" hidden>
+        <table class="api-table">
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>Key</th>
+              <th>最近使用</th>
+              <th class="api-right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="keys-tbody"></tbody>
+        </table>
+      </div>
+      <p class="api-empty" id="keys-empty" hidden>暂无 API Key。</p>
+    </section>
+
+    <section class="api-panel" aria-labelledby="models-title">
+      <div class="api-panel-head">
+        <div>
+          <h2 id="models-title">模型与价格</h2>
+          <p class="api-meta">与后台已发布模型实时同步，点击模型 ID 可复制</p>
+        </div>
+        <span class="api-copy-hint" id="model-copy-status" role="status"></span>
+      </div>
+      <p class="api-status" id="models-status" role="status">正在加载模型…</p>
+      <div class="api-table-wrap" id="models-table-wrap" hidden>
+        <table class="api-table">
+          <thead>
+            <tr>
+              <th>模型</th>
+              <th>官方价 输入 / 输出</th>
+              <th>倍率</th>
+            </tr>
+          </thead>
+          <tbody id="models-tbody"></tbody>
+        </table>
+      </div>
+      <div class="api-table-wrap api-image-wrap" id="image-table-wrap" hidden>
+        <table class="api-table">
+          <thead>
+            <tr>
+              <th>生图模型</th>
+              <th>官方价 文本入 / 图入 / 图出</th>
+              <th>倍率</th>
+            </tr>
+          </thead>
+          <tbody id="image-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="api-panel" aria-labelledby="quickstart-title">
+      <div class="api-panel-head">
+        <div>
+          <h2 id="quickstart-title">快速接入</h2>
+          <p class="api-meta">支持 /v1/chat/completions、/v1/responses、/v1/images/generations</p>
+        </div>
+        <div class="api-tabs" role="tablist" aria-label="示例语言">
+          <button type="button" role="tab" aria-selected="true" data-snippet="curl">curl</button>
+          <button type="button" role="tab" aria-selected="false" data-snippet="sdk">OpenAI SDK</button>
+          <button type="button" role="tab" aria-selected="false" data-snippet="image">生图</button>
+        </div>
+      </div>
+      <div class="api-code-box">
+        <pre><code id="snippet-code"></code></pre>
+        <button class="api-btn api-btn--secondary api-code-copy" type="button" id="copy-snippet">复制</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="api-footer">
+    <span>BotGo</span>
+    <a href="./index.html">返回官网</a>
+    <a href="./chat.html">开始对话</a>
+  </footer>
+</body>
+</html>

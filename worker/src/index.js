@@ -544,6 +544,7 @@ async function proxyCodexModels(request, env) {
 import { handleAgentRelease } from "./agent-releases.js";
 import { HOLD_SWEEP_CRON, autoReviewCapability, catalog, publicCatalog, meteredProxy, releaseExpiredRequests } from "./metering.js";
 import { handleOpenCode } from './opencode-gateway.js';
+import { handlePublicApi } from './public-api.js';
 import { purgeWebChatImages } from './web-chat-images.js';
 import { refreshExchangeRate } from './fx-rate.js';
 import { refreshCachedOfficialPrices } from './official-price-sync.js';
@@ -563,6 +564,8 @@ export default {
     }
     const openCodeResponse=await handleOpenCode(request,env,ctx,path);
     if(openCodeResponse)return openCodeResponse;
+    const publicApiResponse=await handlePublicApi(request,env,ctx,path,{sessionFor,audit});
+    if(publicApiResponse)return publicApiResponse;
     if (request.method === 'GET' && path === '/models') {
       const data=await catalog(env),token=bearerToken(request);
       const desktop=token?.startsWith('bgdt_')?await desktopCredentialFor(env,token):null;
