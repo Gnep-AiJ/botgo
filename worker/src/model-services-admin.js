@@ -85,6 +85,15 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     await env.DB.prepare('UPDATE metering_settings SET default_image_model=?,revision=revision+1 WHERE id=1').bind(modelId).run();
     await audit(env,admin.id,'default_image_model_changed',{model:modelId});return reply({ok:true,defaultModelId:modelId});
   }
+  const imageMultiplierMatch=path.match(/^\/admin\/model-services\/images\/([a-z0-9._-]{1,128})\/multiplier$/);
+  if(imageMultiplierMatch&&request.method==='PUT'){
+    const input=await request.json().catch(()=>null),ppm=input?.multiplierPpm;
+    if(ppm!==null&&(!Number.isSafeInteger(ppm)||ppm<=0||ppm>100000000))return reply({error:'生图模型倍率无效。'},400);
+    const changed=await env.DB.prepare('UPDATE image_model_routes SET multiplier_ppm=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE model_id=?').bind(ppm,imageMultiplierMatch[1]).run();
+    if(!changed.meta?.changes)return reply({error:'生图模型不存在。'},404);
+    await audit(env,admin.id,'image_model_multiplier_changed',{model:imageMultiplierMatch[1],multiplierPpm:ppm});
+    return reply({ok:true});
+  }
   const imageRemove=path.match(/^\/admin\/model-services\/images\/([a-z0-9._-]{1,128})$/);
   if(imageRemove&&request.method==='DELETE'){
     const settings=await env.DB.prepare('SELECT default_image_model FROM metering_settings WHERE id=1').first();
@@ -110,14 +119,15 @@ export async function handleModelServicesAdmin(request,env,path,admin,audit){
     const usage=result.usage,price=billing.imagePrice;
     try{imageCostMicros(usage,{price,multiplierPpm:1000000,usdCnyPpm:1000000});}catch{return reply({ok:false,code:'MISSING_IMAGE_USAGE',stage:'usage'});}
     if(!Array.isArray(result.data)||!result.data[0]?.b64_json)return reply({ok:false,code:'MISSING_IMAGE_DATA',stage:'response'});
-    const modelId=upstreamModelId.toLowerCase(),name=String(input?.name||modelId).slice(0,128);
+    const modelId=upstreamModelId.toLowerCase(),name=String(input?.name||modelId).slice(0,128),setDefault=input?.setDefault===true;
     await env.DB.prepare(`INSERT INTO image_model_routes(model_id,name,profile_id,upstream_model_id,billing_model_id,price_json,enabled,verified_at)
       VALUES(?,?,?,?,?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(model_id) DO UPDATE SET name=excluded.name,profile_id=excluded.profile_id,
       upstream_model_id=excluded.upstream_model_id,billing_model_id=excluded.billing_model_id,price_json=excluded.price_json,
       enabled=1,verified_at=CURRENT_TIMESTAMP,revision=image_model_routes.revision+1,updated_at=CURRENT_TIMESTAMP`).bind(modelId,name,profileId,upstreamModelId,billingModelId,JSON.stringify(price)).run();
-    await env.DB.prepare('UPDATE metering_settings SET default_image_model=?,revision=revision+1 WHERE id=1 AND default_image_model IS NULL').bind(modelId).run();
-    await audit(env,admin.id,'image_model_imported',{model:modelId,upstreamModelId,billingModelId,profileId});
-    return reply({ok:true,model:modelId,billingModelId});
+    if(setDefault)await env.DB.prepare('UPDATE metering_settings SET default_image_model=?,revision=revision+1 WHERE id=1').bind(modelId).run();
+    else await env.DB.prepare('UPDATE metering_settings SET default_image_model=?,revision=revision+1 WHERE id=1 AND default_image_model IS NULL').bind(modelId).run();
+    await audit(env,admin.id,'image_model_imported',{model:modelId,upstreamModelId,billingModelId,profileId,setDefault});
+    return reply({ok:true,model:modelId,billingModelId,setDefault});
   }
   if(path==='/admin/model-services/available'&&request.method==='GET'){
     const profileId=new URL(request.url).searchParams.get('profileId');

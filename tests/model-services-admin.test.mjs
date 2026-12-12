@@ -84,6 +84,16 @@ try{
   assert.equal((await call('PUT','/admin/model-services/images/default',{modelId:'missing'})).status,409);
   assert.equal((await call('PUT','/admin/model-services/images/default',{modelId:'gpt-image-2.5-sunburst'})).status,200);
   assert.equal((await (await call('GET','/admin/model-services/images')).json()).defaultModelId,'gpt-image-2.5-sunburst');
+  assert.equal((await call('PUT','/admin/model-services/images/gpt-image-2.5-sunburst/multiplier',{multiplierPpm:600000})).status,200);
+  assert.equal(db.prepare("SELECT multiplier_ppm FROM image_model_routes WHERE model_id='gpt-image-2.5-sunburst'").get().multiplier_ppm,600000);
+  assert.equal((await call('PUT','/admin/model-services/images/gpt-image-2.5-sunburst/multiplier',{multiplierPpm:0})).status,400);
+  assert.equal((await call('PUT','/admin/model-services/images/gpt-image-2.5-sunburst/multiplier',{multiplierPpm:null})).status,200);
+  assert.equal(db.prepare("SELECT multiplier_ppm FROM image_model_routes WHERE model_id='gpt-image-2.5-sunburst'").get().multiplier_ppm,null);
+  const imageSwitch=await (await call('POST','/admin/model-services/image-import',{profileId,modelId:'gpt-image-2',setDefault:true})).json();
+  assert.equal(imageSwitch.ok,true);
+  assert.equal(imageSwitch.setDefault,true);
+  assert.equal((await (await call('GET','/admin/model-services/images')).json()).defaultModelId,'gpt-image-2','setDefault switches the active default image model');
+  assert.equal((await call('PUT','/admin/model-services/images/default',{modelId:'gpt-image-2.5-sunburst'})).status,200);
   assert.equal((await call('DELETE','/admin/model-services/images/gpt-image-2')).status,200);
   globalThis.fetch=async()=>new Response('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"botgo_probe","arguments":"{\\"value\\":\\"OK\\"}"}}]}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',{headers:{'content-type':'text/event-stream'}});
   db.prepare("INSERT INTO model_service_drafts(model_id,config_json,tested_json) VALUES(?,'{}','{}')").run('gpt-5.6-terra');

@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { register } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { encryptSecret } from '../../worker/src/platform-admin.js';
 import { MODEL_SEEDS } from '../../worker/src/metering.js';
-register(new URL('./web-chat-loader.mjs', import.meta.url), import.meta.url);
 const { default: worker } = await import('../../worker/src/index.js');
 const { onRequest } = await import('../../functions/api/[[path]].js');
 
@@ -14,7 +12,7 @@ export async function createWebChatRuntime({searchFixture=false,imagesFixture=fa
   const migrations = new URL('../../worker/migrations/', import.meta.url);
   for (const name of fs.readdirSync(migrations).filter(n => n.endsWith('.sql')).sort()) db.exec(fs.readFileSync(new URL(name, migrations), 'utf8'));
   const env = {
-    AUTH_SECRET: 'isolated-test-session-secret', QQ_SMTP_USER: 'sender@example.invalid', QQ_SMTP_AUTH_CODE: 'isolated-test-smtp',
+    AUTH_SECRET: 'isolated-test-session-secret', RESEND_API_KEY: 're_isolated_test_key', RESEND_FROM: 'BotGo <noreply@botgo.win>',
     UPSTREAM_CONFIG_KEY: Buffer.alloc(32, 5).toString('base64url'),
     DB: {
       prepare(query) {
@@ -51,38 +49,19 @@ export async function createWebChatRuntime({searchFixture=false,imagesFixture=fa
     db.prepare('INSERT INTO agent_route_members(model_id,profile_id,upstream_model_id,enabled,verified_at) VALUES(?,?,?,1,CURRENT_TIMESTAMP)').run(model.id, 'fixture-p', searchFixture?model.id:'fixture-vendor-' + i);
   }
   const codes = new Map(), emails = [], upstreamCalls = [], jobs = [];let upstreamMode='normal';
-  const originalFetch = globalThis.fetch, originalSocket = globalThis.__botgoTestSocketConnect;
-  globalThis.__botgoTestSocketConnect = (address, options) => {
-    assert.deepEqual(address, { hostname: 'smtp.qq.com', port: 465 });
-    assert.equal(options.secureTransport, 'on');
-    let reader, authStep = 0, recipient, closed = false;
-    const reply = value => reader.enqueue(new TextEncoder().encode(value + '\r\n'));
-    return {
-      readable: new ReadableStream({ start(controller) { reader = controller; reply('220 fixture SMTP'); } }),
-      writable: new WritableStream({ write(bytes) {
-        const command = new TextDecoder().decode(bytes).trim();
-        if (command.startsWith('EHLO')) reply('250 fixture');
-        else if (command === 'AUTH LOGIN') { authStep = 1; reply('334 fixture'); }
-        else if (authStep === 1) { authStep = 2; reply('334 fixture'); }
-        else if (authStep === 2) { authStep = 0; reply('235 fixture'); }
-        else if (command.startsWith('MAIL FROM:')) reply('250 fixture');
-        else if (command.startsWith('RCPT TO:')) { recipient = command.slice(9, -1); reply('250 fixture'); }
-        else if (command === 'DATA') reply('354 fixture');
-        else if (command.startsWith('From:')) {
-          const [text, html] = [...command.matchAll(/Content-Type: text\/(?:plain|html); charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)(?=\r\n--)/g)]
-            .map(match => Buffer.from(match[1], 'base64').toString('utf8'));
-          assert.ok(text && html, 'SMTP message has text and HTML alternatives');
-          emails.push({ recipient, text, html });
-          const code = text.match(/验证码：(\d{6})/)?.[1];
-          if (code) codes.set(recipient, code);
-          reply('250 fixture');
-        } else if (command === 'QUIT') reply('221 fixture');
-        else throw new Error('Unexpected SMTP fixture command');
-      } }),
-      close() { if (!closed) { reader.close(); closed = true; } }
-    };
-  };
+  const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url) === 'https://api.resend.com/emails') {
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers.authorization, 'Bearer re_isolated_test_key');
+      const payload = JSON.parse(init.body);
+      const recipient = payload.to?.[0];
+      assert.ok(recipient && payload.text && payload.html, 'Resend email payload has recipient, text and html');
+      emails.push({ recipient, text: payload.text, html: payload.html });
+      const code = payload.text.match(/验证码：(\d{6})/)?.[1];
+      if (code) codes.set(recipient, code);
+      return Response.json({ id: 'resend_fixture_id' }, { status: 200 });
+    }
     assert.ok([baseUrl+'/chat/completions', baseUrl+'/responses',...(imagesFixture?[baseUrl+'/images/generations']:[])].includes(String(url)), 'upstream is intercepted; no external network access');
     const body = JSON.parse(init.body); upstreamCalls.push(body);
     if(upstreamMode==='reject')return Response.json({error:'isolated upstream unavailable'},{status:503});
@@ -117,6 +96,6 @@ export async function createWebChatRuntime({searchFixture=false,imagesFixture=fa
     setUpstreamMode(mode){assert.ok(['normal','reject','slow','hold','search-none','search-json','image-invalid','image-no-usage','image-tool-json'].includes(mode));upstreamMode=mode;},
     pagesFetch: request => onRequest({ request, env: { BOTGO_API: { fetch: workerFetch } } }),
     async settle() { while (jobs.length) await Promise.all(jobs.splice(0)); },
-    close() { globalThis.fetch = originalFetch; globalThis.__botgoTestSocketConnect = originalSocket; db.close(); }
+    close() { globalThis.fetch = originalFetch; db.close(); }
   };
 }

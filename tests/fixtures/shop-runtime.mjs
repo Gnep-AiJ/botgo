@@ -23,8 +23,10 @@ export async function createShopRuntime() {
     YUNSHU_SHOP_API_KEY: 'fixture-yunshu-key',
   });
   runtime.db.exec("UPDATE accounts SET role = 'admin' WHERE id = 'fixture-b'");
+  const baseFetch = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
     const parsed = new URL(url);
+    if (parsed.host === 'api.resend.com') return baseFetch(url, options);
     const path = parsed.pathname.split('/').at(-1);
     const headers = new Headers(options.headers);
     assert.equal(options.redirect, 'manual');

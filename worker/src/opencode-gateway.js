@@ -83,7 +83,7 @@ export async function handleImageGeneration(request,env,identity,options={}){
   const upstream=await resolveProfileConfig(env,route.profile_id);if(!upstream)return reply({error:'生图上游不可用。'},503);
   await env.DB.prepare("UPDATE upstream_leases SET state='released',released_at=CURRENT_TIMESTAMP WHERE state='active' AND expires_at<=CURRENT_TIMESTAMP").run();
   const {settings}=await catalog(env),snapshot={image:true,requestedModel:route.model_id,upstreamModel:route.upstream_model_id,billingModel:route.billing_model_id,profileId:route.profile_id,taskId:options.taskId||null,
-    price:imagePrice,multiplierPpm:settings.multiplier_ppm,usdCnyPpm:settings.usd_cny_ppm,settingsRevision:settings.revision,quality,size};
+    price:imagePrice,multiplierPpm:route.multiplier_ppm??settings.multiplier_ppm,usdCnyPpm:settings.usd_cny_ppm,settingsRevision:settings.revision,quality,size};
   const maxInput=new TextEncoder().encode(body.prompt).length;
   const reserved=imageCostMicros({input_tokens:maxInput,input_tokens_details:{text_tokens:maxInput},output_tokens:16384,output_tokens_details:{image_tokens:16384}},snapshot);
   try{await env.DB.prepare(`INSERT INTO metered_requests(id,account_id,channel,model,snapshot,reserved_micros,state,review_required)

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { verificationMessage, shopAlertMessage } from "../worker/src/mail-templates.js";
 const root = process.cwd();
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const exists = (file) => fs.existsSync(path.join(root, file));
@@ -26,12 +27,23 @@ assert.match(client, /isLocalPreview/, "本地测试入口应只在本机预览�
 assert.match(worker, /DEV_TEST_MODE/, "测试登录必须被显式的开发模式开关限制");
 assert.match(worker, /\/auth\/dev-test-login/, "Worker 应提供本地测试登录端点");
 assert.match(worker, /\/admin\/overview/, "Worker 应提供管理员概览端点");
-assert.match(worker, /from "cloudflare:sockets"/, "验证码邮件应使用 Worker TCP Socket 传输层");
-assert.match(worker, /smtp\.qq\.com/, "验证码邮件应连接 QQ SMTP 主机");
-assert.match(worker, /port:\s*465/, "QQ SMTP 应通过 TLS 端口 465 发送");
-assert.match(worker, /QQ_SMTP_USER/, "QQ SMTP 用户名必须从 Worker Secret 读取");
-assert.match(worker, /QQ_SMTP_AUTH_CODE/, "QQ SMTP 授权码必须从 Worker Secret 读取");
-assert.doesNotMatch(worker, /env\.EMAIL\.send/, "内测 QQ SMTP 路线不应依赖付费 Email Sending 绑定");
+assert.match(worker, /https:\/\/api\.resend\.com\/emails/, "验证码与告警邮件应通过 Resend API 发送");
+assert.match(worker, /RESEND_API_KEY/, "Resend API Key 必须从 Worker Secret 读取");
+assert.match(worker, /BotGo <noreply@botgo\.win>/, "默认发件人应使用已验证的 botgo.win 域名");
+assert.doesNotMatch(worker, /from "cloudflare:sockets"|smtp\.qq\.com|QQ_SMTP_USER|QQ_SMTP_AUTH_CODE/, "旧 QQ SMTP 代码应已完全移除");
+assert.doesNotMatch(worker, /env\.EMAIL\.send/, "不应依赖付费 Email Sending 绑定");
+
+const verifyEmail = verificationMessage("482916");
+assert.equal(verifyEmail.subject, "BotGo 验证码：482916");
+assert.match(verifyEmail.html, /482916/);
+assert.match(verifyEmail.html, /letter-spacing:8px;padding-left:8px/);
+assert.match(verifyEmail.html, /10 分钟内有效/);
+assert.throws(() => verificationMessage("12345"), /Invalid verification code/);
+
+const alertEmail = shopAlertMessage("上游商品缺货 <script>", "503", "2026-12-12 22:30:00 UTC+8");
+assert.match(alertEmail.html, /&lt;script&gt;/, "告警邮件应转义动态文本");
+assert.doesNotMatch(alertEmail.html, /<script>/);
+assert.match(alertEmail.html, /https:\/\/botgo\.win\/shop/);
 assert.match(pagesConfig, /pages_build_output_dir\s*=\s*"\.\/dist"/, "Pages 配置应明确使用构建产物目录");
 assert.match(pagesConfig, /binding\s*=\s*"BOTGO_API"/, "Pages 必须声明 BotGo API 服务绑定");
 assert.match(pagesConfig, /service\s*=\s*"botgo-api"/, "Pages 服务绑定必须指向 botgo-api Worker");

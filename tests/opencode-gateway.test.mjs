@@ -136,6 +136,12 @@ try{
   const imageTotals=await handleOpenCode(new Request('https://botgo.test/opencode/usage?taskId=native-image-fixture',{headers:{authorization:'Bearer '+session.key}}),env,ctx,'/opencode/usage');
   const imageUsage=await imageTotals.json();assert.equal(imageUsage.requests.length,1);assert.ok(imageUsage.chargedMicros>0,'native image billing appears in the same session usage endpoint');
   assert.equal(JSON.parse(imageLedger.snapshot).multiplierPpm,300000,'image generation inherits the global multiplier');
+  sql.exec("UPDATE image_model_routes SET multiplier_ppm=750000 WHERE model_id='gpt-image-2.5-sunburst'");
+  const customImageResult=await handleOpenCode(imageRequest('native-image-custom-mult'),env,ctx,'/opencode/v1/images/generations');
+  assert.equal(customImageResult.status,200);
+  const customImageLedger=sql.prepare("SELECT snapshot FROM metered_requests WHERE json_extract(snapshot,'$.taskId')='native-image-custom-mult'").get();
+  assert.equal(JSON.parse(customImageLedger.snapshot).multiplierPpm,750000,'image generation uses per-model multiplier when configured');
+  sql.exec("UPDATE image_model_routes SET multiplier_ppm=NULL WHERE model_id='gpt-image-2.5-sunburst'");
   sql.exec('UPDATE metering_settings SET default_image_model=NULL');
   assert.equal((await handleOpenCode(imageRequest(),env,ctx,'/opencode/v1/images/generations')).status,503,'missing default cannot generate or charge');
   sql.exec("UPDATE metering_settings SET default_image_model='gpt-image-2.5-sunburst'");

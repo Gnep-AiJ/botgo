@@ -7,7 +7,9 @@ const GOOGLE_SOURCE='https://aistudio.google.com/docs/pricing';
 const noLongPremium=10000000;
 const visualInput={input:['text','image'],output:['text']};
 const imageOnly={input:['text','image'],output:['image']};
+const audioVisualInput={input:['text','image','audio'],output:['text']};
 const capabilities={
+  'gpt-6.3-astra':{reasoning:true,context:1050000,output:128000,modalities:audioVisualInput},
   'gpt-6.2-astra':{reasoning:true,context:1050000,output:128000,modalities:visualInput},
   'gpt-6.2-sol':{reasoning:true,context:1050000,output:128000,modalities:visualInput},
   'gpt-6.1-sol':{reasoning:true,context:1050000,output:128000,modalities:visualInput},
@@ -52,6 +54,7 @@ const capabilities={
 // name, provider, input, cached input, cache write, output, long threshold,
 // long input multiplier, long output multiplier, official source
 const rates={
+  'gpt-6.3-astra':['GPT-6.3 Astra','OpenAI',8,.4,10,40,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.3-astra'],
   'gpt-6.2-astra':['GPT-6.2 Astra','OpenAI',8,.4,10,40,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.2-astra'],
   'gpt-6.2-sol':['GPT-6.2 Sol','OpenAI',2,.1,2.5,10,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.2-sol'],
   'gpt-6.1-sol':['GPT-6.1 Sol','OpenAI',2,.1,2.5,10,272000,2,1.5,'https://developers.openai.com/api/docs/models/gpt-6.1-sol'],
@@ -99,7 +102,7 @@ export function officialModel(id){
   const capability=capabilities[id]||{};
   return {id,name,provider,agent:true,reasoning:capability.reasoning===true,modalities:capability.modalities,
     limit:capability.context?{context:capability.context,output:capability.output}:undefined,
-    price:{tier:'default',input,cached,write,output,longThreshold,longInput,longOutput,source,date:id.startsWith('gpt-6.2-')||id==='gpt-6.1-sol'||id.startsWith('gemini-')?'2026-12-05':id.startsWith('gpt-6.1-')?'2026-11-21':['claude-opus-5-5','claude-sonnet-5-5'].includes(id)?'2026-09-30':id.startsWith('gpt-6-sol')||id.startsWith('gpt-6-luna')?'2026-09-22':'2026-09-21'}};
+    price:{tier:'default',input,cached,write,output,longThreshold,longInput,longOutput,source,date:id==='gpt-6.3-astra'?'2026-12-12':id.startsWith('gpt-6.2-')||id==='gpt-6.1-sol'||id.startsWith('gemini-')?'2026-12-05':id.startsWith('gpt-6.1-')?'2026-11-21':['claude-opus-5-5','claude-sonnet-5-5'].includes(id)?'2026-09-30':id.startsWith('gpt-6-sol')||id.startsWith('gpt-6-luna')?'2026-09-22':'2026-09-21'}};
 }
 
 const imageRates={

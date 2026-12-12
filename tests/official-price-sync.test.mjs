@@ -83,6 +83,83 @@ const apiPromptLongDoc = textDoc.replace('- Prompts with more than', '- API prom
 assert.equal(parseOpenAIModelMarkdown(apiPromptLongDoc, 'gpt-6-test').price.longThreshold, 272000);
 const unknownLongDoc = textDoc.replace('- Prompts with more than 272K input tokens are priced at 2x input and cache rates and 1.5x output for the full request.', '- Requests with more than 272K input tokens use custom tiered pricing.');
 assert.equal(parseOpenAIModelMarkdown(unknownLongDoc, 'gpt-6-test'), null, 'unrecognized long-context wording must fail closed');
+const astra63Doc = `# GPT-6.3 Astra
+
+Model ID: \`gpt-6.3-astra\`
+
+## Model details
+
+- Input modalities: text, image, audio
+- Output modalities: text
+- 1,050,000 context window
+- 128,000 max output tokens
+- Reasoning token support
+
+## Pricing
+
+### Text tokens
+
+| Metric | Price | Unit |
+| --- | ---: | --- |
+| Input | $8 | 1M tokens |
+| Cached input | $0.4 | 1M tokens |
+| Cache writes | $10 | 1M tokens |
+| Output | $40 | 1M tokens |
+
+- Above 272,000 input tokens, long-context rates apply to the entire request. Standard input costs $16, cached input costs $0.80, and output costs $60 per million tokens.
+
+## Endpoints
+
+| Endpoint | Route | Support |
+| --- | --- | --- |
+| Chat Completions | \`v1/chat/completions\` | Supported |
+| Responses | \`v1/responses\` | Supported |
+`;
+const parsed63 = parseOpenAIModelMarkdown(astra63Doc, 'gpt-6.3-astra');
+assert.deepEqual(parsed63.modalities, { input: ['text', 'image', 'audio'], output: ['text'] });
+assert.equal(parsed63.price.input, 8);
+assert.equal(parsed63.price.output, 40);
+assert.equal(parsed63.price.longThreshold, 272000);
+assert.equal(parsed63.price.longInput, 2);
+assert.equal(parsed63.price.longOutput, 1.5);
+assert.equal(parseOpenAIModelMarkdown(astra63Doc.replace('cached input costs $0.80', 'cached input costs $1.20'), 'gpt-6.3-astra'), null, 'mismatched long-context cached ratio fails closed');
+const terraDoc = `# GPT-5.6 Terra
+
+Model ID: \`gpt-5.6-terra\`
+
+## Model details
+
+- Input modalities: text, image
+- Output modalities: text
+- 1,050,000 context window
+- 128,000 max output tokens
+- Reasoning token support
+
+## Pricing
+
+### Text tokens
+
+| Metric | Price | Unit |
+| --- | ---: | --- |
+| Input | $2 | 1M tokens |
+| Cached input | $0.2 | 1M tokens |
+| Output | $12 | 1M tokens |
+
+- Prompts with >272K input tokens are priced at 2x input and 1.5x output for the full request.
+- Cache writes are billed at 1.25x the uncached input token rate.
+
+## Endpoints
+
+| Endpoint | Route | Support |
+| --- | --- | --- |
+| Responses | \`v1/responses\` | Supported |
+`;
+const parsedTerra = parseOpenAIModelMarkdown(terraDoc, 'gpt-5.6-terra');
+assert.equal(parsedTerra.price.write, 2.5);
+assert.equal(parsedTerra.price.longThreshold, 272000);
+assert.equal(parsedTerra.price.longInput, 2);
+assert.equal(parsedTerra.price.longOutput, 1.5);
+assert.equal(officialModel('gpt-6.3-astra').price.output, 40);
 for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol']) {
   const pinned = officialModel(id);
   assert.equal(pinned.price.longThreshold, 272000, `${id} built-in rate must include 272K threshold`);
@@ -211,6 +288,21 @@ const hallucinatingEnv = {
   AI: { async run() { return { response: JSON.stringify({ kind: 'text', id: 'gpt-6.3-bad', name: 'Bad', reasoning: true, inputModalities: ['text'], context: 1050000, maxOutput: 128000, input: 999, cached: 0.15, write: 0, output: 15, longThreshold: 10000000, longInput: 1, longOutput: 1 }) }; } }
 };
 assert.equal(await verifiedOfficialModel(hallucinatingEnv, 'gpt-6.3-bad', { force: true, fetcher: async () => new Response(redesignedDoc.replaceAll('gpt-6.3-nova', 'gpt-6.3-bad')) }), null, 'hallucinated prices absent from official doc must fail closed');
+const qwenThinkingDoc = `# GPT-6.4 Future\nModel ID: \`gpt-6.4-future\`\nContext: 1,050,000 tokens, max output 128,000 tokens.\nInput $4, Cached input $0.2, Output $20, Cache writes 1.25x input.\nAbove 272K input tokens: input $8, output $30.\n`;
+const qwenEnv = {
+  ...env,
+  PRICE_AI_SYNC_ENABLED: '1',
+  AI: {
+    async run(model) {
+      assert.equal(model, '@cf/qwen/qwen3-30b-a3b-fp8');
+      return { response: '<think>checking prices</think>\n```json\n' + JSON.stringify({ kind: 'text', id: 'gpt-6.4-future', name: 'GPT-6.4 Future', reasoning: true, inputModalities: ['text', 'image', 'audio'], context: 1050000, maxOutput: 128000, input: 4, cached: 0.2, write: 5, output: 20, longThreshold: 272000, longInputPrice: 8, longOutputPrice: 30 }) + '\n```' };
+    }
+  }
+};
+const qwenParsed = await verifiedOfficialModel(qwenEnv, 'gpt-6.4-future', { force: true, fetcher: async () => new Response(qwenThinkingDoc) });
+assert.equal(qwenParsed.price.write, 5, 'cache write multiplier in doc grounds Workers AI extracted write rate');
+assert.equal(qwenParsed.price.longInput, 2);
+assert.equal(qwenParsed.price.longOutput, 1.5);
 // Active published models refresh on a 6-hour priority window and support on-demand syncActiveOfficialPrices.
 db.exec("DELETE FROM official_model_cache; UPDATE model_catalog SET enabled=0; UPDATE image_model_routes SET enabled=0");
 db.prepare("UPDATE model_catalog SET enabled=1 WHERE id='gpt-6-test'").run();

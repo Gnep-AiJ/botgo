@@ -1,5 +1,4 @@
 import { consumeLoginCode } from "./account-operations.js";
-import { connect } from "cloudflare:sockets";
 import { DesktopAuthError, approveDesktopWebAuthorization, cancelDesktopWebAuthorization, desktopCredentialFor, desktopRelayCredentialFor, desktopWebAuthorizationFor, exchangeDesktopWebAuthorization, executionKey, executionModelFromVerifiedKey, issueDesktopKey, revokeDesktopDevice, startDesktopWebAuthorization, validateExecutionModel } from "./desktop-auth.js";
 import { handlePlatformRoute, resolveUpstreamCandidates } from "./platform-admin.js";
 import { purgeExpiredConversations } from "./conversations.js";
@@ -9,7 +8,7 @@ import { verificationMessage } from './mail-templates.js';
 import { notifyShopFailure } from './shop-alerts.js';
 
 const encoder = new TextEncoder();
-const SMTP_MAX_REPLY_BYTES = 16 * 1024;
+const DEFAULT_EMAIL_FROM = "BotGo <noreply@botgo.win>";
 // Balances are stored as integer fen (cents). One existing quota unit maps to
 // one yuan, so the migration keeps the old visible balance and request cost.
 const CREDIT_SCALE = 100;
@@ -97,111 +96,60 @@ async function audit(env, accountId, event, metadata = {}) {
     .bind(requestId(), accountId || null, event, JSON.stringify(metadata)).run();
 }
 
-function smtpBase64(value) {
-  return btoa(String.fromCharCode(...encoder.encode(value)));
-}
-
-function smtpMessage(from, to, { subject, text, html }) {
-  const boundary = 'botgo-' + crypto.randomUUID();
-  const parts = [['text/plain', text], ['text/html', html]].flatMap(([type, content]) => [
-    '--' + boundary,
-    `Content-Type: ${type}; charset=UTF-8`,
-    'Content-Transfer-Encoding: base64',
-    '',
-    smtpBase64(content.replace(/\r?\n/g, '\r\n')).match(/.{1,76}/g).join('\r\n'),
-  ]);
-  return [
-    `From: =?UTF-8?B?${smtpBase64("BotGo")}?= <${from}>`,
-    `To: <${to}>`,
-    `Subject: =?UTF-8?B?${smtpBase64(subject)}?=`,
-    'Date: ' + new Date().toUTCString(),
-    `Message-ID: <${crypto.randomUUID()}@botgo.win>`,
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    "",
-    ...parts,
-    '--' + boundary + '--',
-  ].join("\r\n");
-}
-
-function smtpReplyReader(socket) {
-  const reader = socket.readable.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  async function readLine() {
-    while (true) {
-      const lineEnd = buffer.indexOf("\n");
-      if (lineEnd >= 0) {
-        const line = buffer.slice(0, lineEnd + 1).replace(/\r?\n$/, "");
-        buffer = buffer.slice(lineEnd + 1);
-        return line;
-      }
-      const { value, done } = await reader.read();
-      if (done) throw new Error("SMTP connection closed before a reply");
-      buffer += decoder.decode(value, { stream: true });
-      if (encoder.encode(buffer).byteLength > SMTP_MAX_REPLY_BYTES) throw new Error("SMTP reply exceeded the limit");
-    }
+function resolveEmailFrom(env) {
+  const raw = typeof env.RESEND_FROM === "string" && env.RESEND_FROM.trim()
+    ? env.RESEND_FROM.trim()
+    : (typeof env.EMAIL_FROM === "string" ? env.EMAIL_FROM.trim() : "");
+  if (!raw) return DEFAULT_EMAIL_FROM;
+  if (/[\r\n\0]/.test(raw)) return "";
+  if (emailIsValid(raw) && !/[<>\"']/.test(raw)) return `BotGo <${raw.toLowerCase()}>`;
+  const named = /^([^<>\"\r\n]{1,64})<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/.exec(raw);
+  if (named) {
+    const name = named[1].trim(), addr = named[2].trim().toLowerCase();
+    if (name && emailIsValid(addr) && !/[<>\"']/.test(addr)) return `${name} <${addr}>`;
   }
-
-  return {
-    async readReply() {
-      const first = await readLine();
-      const match = /^(\d{3})([ -])/.exec(first);
-      if (!match) throw new Error("SMTP returned an invalid reply");
-      const [, code, separator] = match;
-      if (separator === " ") return Number(code);
-      while (true) {
-        const line = await readLine();
-        if (line.startsWith(`${code} `)) return Number(code);
-      }
-    },
-    release() {
-      reader.releaseLock();
-    }
-  };
-}
-
-async function smtpWrite(writer, value) {
-  if (/\r|\n/.test(value)) throw new Error("SMTP command contained a line break");
-  await writer.write(encoder.encode(`${value}\r\n`));
-}
-
-async function smtpCommand(reader, writer, command, expectedCodes) {
-  await smtpWrite(writer, command);
-  const reply = await reader.readReply();
-  if (!expectedCodes.includes(reply)) throw new Error("SMTP rejected the request");
+  return "";
 }
 
 async function sendEmail(env, email, message) {
-  const from = typeof env.QQ_SMTP_USER === "string" ? env.QQ_SMTP_USER.trim().toLowerCase() : "";
-  const authCode = typeof env.QQ_SMTP_AUTH_CODE === "string" ? env.QQ_SMTP_AUTH_CODE.trim() : "";
-  if (!emailIsValid(from) || !authCode || !emailIsValid(email) || /[<>"']/.test(from + email)) {
+  const apiKey = typeof env.RESEND_API_KEY === "string" ? env.RESEND_API_KEY.trim() : "";
+  const from = resolveEmailFrom(env);
+  const recipient = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!apiKey || !from || !emailIsValid(recipient) || /[<>"'\r\n]/.test(recipient)) {
     throw new Error("Email delivery is not configured");
   }
 
-  const socket = connect({ hostname: "smtp.qq.com", port: 465 }, { secureTransport: "on" });
-  const timeout = setTimeout(() => { Promise.resolve(socket.close()).catch(() => {}); }, 12_000);
-  const reader = smtpReplyReader(socket);
-  const writer = socket.writable.getWriter();
-  try {
-    if ((await reader.readReply()) !== 220) throw new Error("SMTP greeting was rejected");
-    await smtpCommand(reader, writer, "EHLO botgo.invalid", [250]);
-    await smtpCommand(reader, writer, "AUTH LOGIN", [334]);
-    await smtpCommand(reader, writer, smtpBase64(from), [334]);
-    await smtpCommand(reader, writer, smtpBase64(authCode), [235]);
-    await smtpCommand(reader, writer, `MAIL FROM:<${from}>`, [250]);
-    await smtpCommand(reader, writer, `RCPT TO:<${email}>`, [250, 251]);
-    await smtpCommand(reader, writer, "DATA", [354]);
-    await writer.write(encoder.encode(`${smtpMessage(from, email, message)}\r\n.\r\n`));
-    if ((await reader.readReply()) !== 250) throw new Error("SMTP did not accept the message");
-    try { await smtpWrite(writer, "QUIT"); } catch {}
-  } finally {
-    try { await writer.close(); } catch {}
-    reader.release();
-    clearTimeout(timeout);
-    try { await socket.close(); } catch {}
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(12_000),
+    headers: {
+      authorization: `Bearer ${apiKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [recipient],
+      subject: message.subject,
+      html: message.html,
+      text: message.text,
+    }),
+  });
+
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const reader = response.body?.getReader();
+      if (reader) {
+        const { value } = await reader.read();
+        await reader.cancel().catch(() => {});
+        if (value) detail = new TextDecoder().decode(value.subarray(0, 512));
+      }
+    } catch {}
+    console.error("Resend email delivery failed", { status: response.status, hasBody: detail.length > 0 });
+    throw new Error(`Resend rejected email request (HTTP ${response.status})`);
   }
+  await response.body?.cancel().catch(() => {});
 }
 
 function sendVerificationEmail(env, email, code) {

@@ -4,7 +4,8 @@ ADMIN_EMAIL=your-admin-email@example.com
 DEV_TEST_MODE=1
 DEV_TEST_EMAIL=dev-test@botgo.local
 DEV_TEST_PASSWORD=choose-a-local-test-password-with-12-or-more-characters
-EMAIL_FROM=verify@your-domain.example
+RESEND_API_KEY=
+RESEND_FROM=BotGo <noreply@your-domain.example>
 
 # Alipay website payment (Worker Web Crypto, RSA2)
 # Placeholder only. Set your own 16-digit App ID locally. Do not commit it.

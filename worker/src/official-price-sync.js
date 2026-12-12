@@ -10,7 +10,7 @@ const GEMINI_NON_CHAT = /(?:^|-)(?:live|tts|image|transcribe|embedding|robotics|
 export function supportsOfficialSync(id) { return MODEL_ID.test(id) || CLAUDE_ID.test(id) || GROK_ID.test(id) || (GEMINI_ID.test(id) && !GEMINI_NON_CHAT.test(id)); }
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ACTIVE_TTL_MS = 6 * 60 * 60 * 1000;
-export const PRICE_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
+export const PRICE_AI_MODEL = '@cf/qwen/qwen3-30b-a3b-fp8';
 
 function linesBetween(markdown, heading, nextLevel) {
   const start = markdown.indexOf(heading);
@@ -45,7 +45,7 @@ export function parseOpenAIModelMarkdown(markdown, expectedId, date = new Date()
   const pricing = linesBetween(markdown, '## Pricing\n', 2);
   const input = /^\- Input modalities: ([^\n]+)/m.exec(details)?.[1]?.split(',').map(item => item.trim());
   const output = /^\- Output modalities: ([^\n]+)/m.exec(details)?.[1]?.split(',').map(item => item.trim());
-  if (!name || !input?.includes('text') || input.some(item=>!['text','image'].includes(item)) || !output?.length || !pricing) return null;
+  if (!name || !input?.includes('text') || input.some(item=>!['text','image','audio','video'].includes(item)) || !output?.length || !pricing) return null;
   const source = `${DOC_ORIGIN}/api/docs/models/${expectedId}`;
   const base = { id: expectedId, name, provider: 'OpenAI', modalities: { input, output } };
   if (output.length===1 && output[0]==='image' && /^\| Image generation \| `v1\/images\/generations` \| Supported \|$/m.test(endpoints)) {
@@ -58,23 +58,35 @@ export function parseOpenAIModelMarkdown(markdown, expectedId, date = new Date()
   }
   if (output.length!==1 || output[0]!=='text' || !/v1\/(responses|chat\/completions)` \| Supported \|/.test(endpoints)) return null;
   const text = tokenPrices(pricing, 'Text');
-  if (![text.Input, text['Cached input'], text['Cache writes'], text.Output].every(positive)) return null;
+  const writeFactor = /\bCache\s+writes\s+are\s+billed\s+at\s+([\d.]+)x\s+(?:the\s+)?uncached\s+input\s+token\s+rate/i.exec(pricing);
+  const cacheWrite = text['Cache writes'] ?? (positive(text.Input) && writeFactor ? Number((text.Input * Number(writeFactor[1])).toFixed(6)) : NaN);
+  if (![text.Input, text['Cached input'], cacheWrite, text.Output].every(positive)) return null;
   const context = Number((/^\- ([\d,]+) context window$/m.exec(details)?.[1] || '').replaceAll(',', ''));
   const maxOutput = Number((/^\- ([\d,]+) max output tokens$/m.exec(details)?.[1] || '').replaceAll(',', ''));
   if (!Number.isSafeInteger(context) || context < 1000 || !Number.isSafeInteger(maxOutput) || maxOutput < 1) return null;
   const parseFactor = raw => (/^double$/i.test(raw) ? 2 : Number(/^[\d.]+/.exec(raw || '')?.[0]));
-  const longPriced = /\b(?:prompts|requests)\s+with\s+more\s+than\s+(\d+)K\s+input\s+tokens\s+are\s+priced\s+at\s+([\d.]+)x\s+input\s+and\s+cache\s+rates\s+and\s+([\d.]+)x\s+output/i.exec(pricing);
+  const longPriced = /\b(?:prompts|requests)\s+with\s+(?:more\s+than|>)\s*(\d+)K\s+input\s+tokens\s+are\s+priced\s+at\s+([\d.]+)x\s+input(?:\s+and\s+cache\s+rates)?\s+and\s+([\d.]+)x\s+output/i.exec(pricing);
   const longProse = !longPriced && /\b(?:prompts|requests)\s+with\s+more\s+than\s+(\d+)K\s+input\s+tokens,\s+input\s+and\s+cache\s+rates\s+(double|[\d.]+(?:x|\s+times))\s+and\s+output\s+costs?\s+(double|[\d.]+(?:x|\s+times))/i.exec(pricing);
-  const long = longPriced || longProse;
-  if (/(?:prompts|requests)\s+with\s+more\s+than\b|\bmore\s+than\s+\d+K\s+input\s+tokens/i.test(pricing) && !long) return null;
-  const longThreshold = long ? Number(long[1]) * 1000 : 10000000;
-  const longInput = long ? parseFactor(long[2]) : 1;
-  const longOutput = long ? parseFactor(long[3]) : 1;
+  const longAbsolute = !(longPriced || longProse) && /\bAbove\s+([\d,]+)(K?)\s+input\s+tokens\b[^.\n]*\.\s*Standard\s+input\s+costs?\s+\$(\d+(?:\.\d+)?)\s*,\s*cached\s+input\s+costs?\s+\$(\d+(?:\.\d+)?)\s*,?\s*and\s+output\s+costs?\s+\$(\d+(?:\.\d+)?)/i.exec(pricing);
+  if (/(?:prompts|requests)\s+with\s+(?:more\s+than|>)\b|\bmore\s+than\s+\d+K\s+input\s+tokens|\babove\s+[\d,]+K?\s+input\s+tokens/i.test(pricing) && !longPriced && !longProse && !longAbsolute) return null;
+  let longThreshold = 10000000, longInput = 1, longOutput = 1;
+  if (longPriced || longProse) {
+    const long = longPriced || longProse;
+    longThreshold = Number(long[1]) * 1000;
+    longInput = parseFactor(long[2]);
+    longOutput = parseFactor(long[3]);
+  } else if (longAbsolute) {
+    longThreshold = Number(longAbsolute[1].replaceAll(',', '')) * (longAbsolute[2] ? 1000 : 1);
+    longInput = Number((Number(longAbsolute[3]) / text.Input).toFixed(6));
+    const longCached = Number((Number(longAbsolute[4]) / text['Cached input']).toFixed(6));
+    longOutput = Number((Number(longAbsolute[5]) / text.Output).toFixed(6));
+    if (Math.abs(longInput - longCached) > 1e-6) return null;
+  }
   if (!Number.isSafeInteger(longThreshold) || longThreshold < 1000 || longThreshold > 10000000 ||
       !positive(longInput) || !positive(longOutput)) return null;
   return { ...base, agent: true, reasoning: /^\- Reasoning token support$/m.test(details),
     limit: { context, output: maxOutput }, price: { tier: 'default', input: text.Input,
-      cached: text['Cached input'], write: text['Cache writes'], output: text.Output,
+      cached: text['Cached input'], write: cacheWrite, output: text.Output,
       longThreshold, longInput, longOutput, source, date } };
 }
 
@@ -311,6 +323,27 @@ function dollarAppearsInDoc(markdown, value) {
 
 function nonNegative(value) { return Number.isFinite(value) && value >= 0 && value <= 100000; }
 
+function writeGroundedInDoc(markdown, write, input) {
+  if (dollarAppearsInDoc(markdown, write)) return true;
+  if (!positive(input) || !positive(write)) return false;
+  const factors = [...markdown.matchAll(/(\d+(?:\.\d+)?)x\b/gi)];
+  return factors.some(m => Math.abs(input * Number(m[1]) - write) <= 1e-6);
+}
+
+function parseAiJson(raw) {
+  const text = raw?.choices?.[0]?.message?.content ?? raw?.response;
+  if (text && typeof text === 'object') return text;
+  if (typeof text !== 'string') return null;
+  const cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+    .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try { return JSON.parse(cleaned); } catch {}
+  const start = cleaned.indexOf('{'), end = cleaned.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(cleaned.slice(start, end + 1)); } catch {}
+  }
+  return null;
+}
+
 export async function extractOfficialModelWithAI(env, markdown, expectedId, { source, provider, date = new Date().toISOString().slice(0, 10) }) {
   if (!env?.AI || env.PRICE_AI_SYNC_ENABLED === '0' || typeof markdown !== 'string' || !markdown.includes(`\`${expectedId}\``)) return null;
   const excerpt = markdown.slice(0, 24000);
@@ -318,16 +351,15 @@ export async function extractOfficialModelWithAI(env, markdown, expectedId, { so
   try {
     const inference = env.AI.run(PRICE_AI_MODEL, {
       messages: [
-        { role: 'system', content: 'Extract official API pricing and limits for the exact requested model ID from the provided vendor markdown document. Return ONLY a JSON object. For text/chat models: {"kind":"text","id":"<exact_id>","name":"<display_name>","reasoning":true|false,"inputModalities":["text"],"context":<int>,"maxOutput":<int|null>,"input":<num>,"cached":<num>,"write":<num>,"output":<num>,"longThreshold":<int>,"longInput":<num>,"longOutput":<num>}. For image-only models: {"kind":"image","id":"<exact_id>","name":"<display_name>","textInput":<num>,"textCached":<num>,"imageInput":<num>,"imageCached":<num>,"imageOutput":<num>}. All prices are standard USD per 1M tokens. Use longThreshold=10000000, longInput=1, longOutput=1 when there is no long-context surcharge. If the exact model ID or required standard prices are missing or ambiguous, return {"kind":"none"}.' },
+        { role: 'system', content: 'Extract official API pricing and limits for the exact requested model ID from the provided vendor markdown document. Return ONLY a JSON object with no markdown fences or extra prose. For text/chat models: {"kind":"text","id":"<exact_id>","name":"<display_name>","reasoning":true|false,"inputModalities":["text"],"context":<int>,"maxOutput":<int|null>,"input":<num>,"cached":<num>,"write":<num>,"output":<num>,"longThreshold":<int>,"longInput":<num>,"longOutput":<num>,"longInputPrice":<num|null>,"longOutputPrice":<num|null>}. For image-only models: {"kind":"image","id":"<exact_id>","name":"<display_name>","textInput":<num>,"textCached":<num>,"imageInput":<num>,"imageCached":<num>,"imageOutput":<num>}. All prices are Standard USD per 1M tokens. If cache write is stated as a multiplier (e.g. 1.25x input), set write = input * multiplier. Use longThreshold=10000000, longInput=1, longOutput=1 when there is no long-context surcharge; if long-context prices are stated as absolute dollar rates, also include longInputPrice and longOutputPrice. If the exact model ID or required standard prices are missing or ambiguous, return {"kind":"none"}.' },
         { role: 'user', content: `Exact Model ID: ${expectedId}\nProvider: ${provider}\n\n${excerpt}` }
       ],
-      max_tokens: 512,
+      max_tokens: 768,
       temperature: 0,
       response_format: { type: 'json_object' }
     });
-    const raw = await Promise.race([inference, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('PRICE_AI_TIMEOUT')), 20000); })]);
-    const text = raw?.choices?.[0]?.message?.content ?? raw?.response;
-    const data = typeof text === 'string' ? JSON.parse(text) : (text && typeof text === 'object' ? text : null);
+    const raw = await Promise.race([inference, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('PRICE_AI_TIMEOUT')), 25000); })]);
+    const data = parseAiJson(raw);
     if (!data || data.id !== expectedId) return null;
     const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 128) : expectedId;
     if (data.kind === 'image') {
@@ -339,9 +371,15 @@ export async function extractOfficialModelWithAI(env, markdown, expectedId, { so
     if (data.kind !== 'text') return null;
     const input = Number(data.input), output = Number(data.output), cached = Number(data.cached ?? 0), write = Number(data.write ?? 0);
     if (!positive(input) || !positive(output) || !nonNegative(cached) || !nonNegative(write)) return null;
-    if (![input, output, cached, write].every(n => dollarAppearsInDoc(markdown, n))) return null;
+    if (![input, output, cached].every(n => dollarAppearsInDoc(markdown, n)) || !writeGroundedInDoc(markdown, write, input)) return null;
     const longThreshold = Number(data.longThreshold ?? 10000000);
-    const longInput = Number(data.longInput ?? 1), longOutput = Number(data.longOutput ?? 1);
+    let longInput = Number(data.longInput ?? 1), longOutput = Number(data.longOutput ?? 1);
+    if (data.longInputPrice != null && data.longOutputPrice != null) {
+      const liPrice = Number(data.longInputPrice), loPrice = Number(data.longOutputPrice);
+      if (!dollarAppearsInDoc(markdown, liPrice) || !dollarAppearsInDoc(markdown, loPrice)) return null;
+      longInput = Number((liPrice / input).toFixed(6));
+      longOutput = Number((loPrice / output).toFixed(6));
+    }
     if (!Number.isSafeInteger(longThreshold) || longThreshold < 1000 || longThreshold > 10000000 || !positive(longInput) || !positive(longOutput) || longInput < 1 || longOutput < 1 || longInput > 100 || longOutput > 100) return null;
     const context = Number(data.context);
     const maxOutput = data.maxOutput === null || data.maxOutput === undefined ? null : Number(data.maxOutput);
