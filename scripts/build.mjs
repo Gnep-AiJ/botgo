@@ -10,7 +10,7 @@ const faviconSource = "opencode-desktop/overlay/botgo-desktop.ico";
 const brandAssets = ["brand.css", "assets/botgo-header-logo.png"];
 const files = [
   'admin-metering.js', 'product-account.css', 'product-account.js',
-  'api.html', 'api.css', 'api.js',
+  'api-docs.html', 'api.css', 'api.js',
   "index.html",
   "404.html",
   "styles.css",
@@ -53,7 +53,7 @@ async function assertSourceFiles() {
     readFile(path.join(root, "workspace.html"), "utf8"),
     readFile(path.join(root, "desktop-authorize.html"), "utf8"),
     readFile(path.join(root, "shop.html"), "utf8"),
-    readFile(path.join(root, "api.html"), "utf8")
+    readFile(path.join(root, "api-docs.html"), "utf8")
   ]);
   const referenced = [home, homeScript, workspace, desktopAuthorize, shop, apiPage]
     .flatMap((source) => [...source.matchAll(/(?:src|srcset|href)="\.\/([^"?#]+)/g)].map((match) => match[1]));
@@ -176,9 +176,9 @@ async function main() {
   let shopVersioned = await readFile(path.join(root, 'shop.html'), 'utf8');
   for (const asset of [...brandAssets, 'styles.css', 'shop.css', 'shop.js']) shopVersioned = withContentVersion(shopVersioned, asset, await readFile(path.join(root, asset)));
   await writeFile(path.join(dist, 'shop.html'), renderContactDetails(shopVersioned, qrContent));
-  let apiVersioned = await readFile(path.join(root, 'api.html'), 'utf8');
+  let apiVersioned = await readFile(path.join(root, 'api-docs.html'), 'utf8');
   for (const asset of [...brandAssets, 'styles.css', 'api.css', 'api.js']) apiVersioned = withContentVersion(apiVersioned, asset, await readFile(path.join(root, asset)));
-  await writeFile(path.join(dist, 'api.html'), apiVersioned);
+  await writeFile(path.join(dist, 'api-docs.html'), apiVersioned);
   await writeFile(path.join(dist, "_headers"), createProductionHeaders(headers, versionedScript));
   console.log(`Built ${files.length} production files in dist/`);
 }
