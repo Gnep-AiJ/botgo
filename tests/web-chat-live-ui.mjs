@@ -4,7 +4,7 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {createWebChatRuntime} from './fixtures/web-chat-runtime.mjs';
-const require=createRequire(import.meta.url),{chromium}=require(process.env.BOTGO_PLAYWRIGHT_PATH||'C:/Users/49978/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const require=createRequire(import.meta.url),{chromium}=require(process.env.BOTGO_PLAYWRIGHT_PATH||'playwright');
 const dir='artifacts/verification/web-chat/auto-images';fs.mkdirSync(dir,{recursive:true});
 const mediaDir='artifacts/verification/web-chat/attachments';fs.mkdirSync(mediaDir,{recursive:true});
 const csp=fs.readFileSync('_headers','utf8').match(/Content-Security-Policy: ([^\r\n]+)/)[1];

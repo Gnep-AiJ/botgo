@@ -6,6 +6,7 @@ if(-not $cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date)){throw 'Pinned sig
 $env:BOTGO_PREVIEW_CERT_SHA1=$cert.Thumbprint
 $env:ELECTRON_BUILDER_CACHE=Join-Path $repo 'artifacts/cache/electron-builder'
 try {
-  & 'C:/Users/49978/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe' (Join-Path $PSScriptRoot 'package.mjs') @args
+  $nodeExe = if ($env:BOTGO_NODE_EXE) { $env:BOTGO_NODE_EXE } else { 'node' }
+  & $nodeExe (Join-Path $PSScriptRoot 'package.mjs') @args
   if($LASTEXITCODE -ne 0){throw 'Agent packaging failed'}
 } finally { Remove-Item Env:BOTGO_PREVIEW_CERT_SHA1 -ErrorAction SilentlyContinue }

@@ -18,7 +18,7 @@ export async function bootstrap(env) {
     const priorId = prior ? JSON.parse(prior.metadata).profileId : null;
     if (routes || (existing && (!retry || existing.id !== priorId))) throw new Error('EXISTING_ROUTES_REQUIRE_ADMIN_REVIEW');
     const url = new URL(env.UPSTREAM_BASE_URL);
-    if (url.origin !== 'https://www.lvzhouai.cc' || url.pathname.replace(/\/$/,'') !== '/v1' || url.username || url.password || url.search || url.hash) throw new Error('UNEXPECTED_UPSTREAM');
+    if (url.protocol !== 'https:' || url.pathname.replace(/\/$/,'') !== '/v1' || url.username || url.password || url.search || url.hash) throw new Error('UNEXPECTED_UPSTREAM');
     const key = String(env.UPSTREAM_API_KEY || '').trim();
     if (!key) throw new Error('MISSING_EXISTING_UPSTREAM_KEY');
     const encrypted = await encryptSecret(key, env);

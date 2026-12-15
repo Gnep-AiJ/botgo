@@ -12,7 +12,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEST = ROOT / "artifacts/verification/opencode-bootstrap"
-ORIGIN = "https://www.lvzhouai.cc/v1"
+ORIGIN = os.environ.get("BOTGO_PROBE_ORIGIN", "https://upstream.example/v1")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

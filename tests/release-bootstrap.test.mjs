@@ -5,7 +5,7 @@ import entry, { bootstrap } from '../worker/scripts/bootstrap-metering.js';
 const db=new DatabaseSync(':memory:');
 for(const file of fs.readdirSync('worker/migrations').filter(f=>f.endsWith('.sql')).sort())db.exec(fs.readFileSync(`worker/migrations/${file}`,'utf8'));
 function prepare(query){let args=[];return {bind(...a){args=a;return this;},async first(){return db.prepare(query).get(...args)||null;},async all(){return {results:db.prepare(query).all(...args)};},async run(){return {meta:{changes:Number(db.prepare(query).run(...args).changes)}};}};}
-const env={BOTGO_MAINTENANCE:'1',BOTGO_RELEASE_BOOTSTRAP:'2026-09-12',UPSTREAM_BASE_URL:'https://www.lvzhouai.cc/v1',UPSTREAM_API_KEY:'test-only-secret',UPSTREAM_CONFIG_KEY:Buffer.alloc(32,7).toString('base64url'),DB:{prepare,async batch(statements){db.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());db.exec('COMMIT');return results;}catch(e){db.exec('ROLLBACK');throw e;}}}};
+const env={BOTGO_MAINTENANCE:'1',BOTGO_RELEASE_BOOTSTRAP:'2026-09-12',UPSTREAM_BASE_URL:'https://upstream.example/v1',UPSTREAM_API_KEY:'test-only-secret',UPSTREAM_CONFIG_KEY:Buffer.alloc(32,7).toString('base64url'),DB:{prepare,async batch(statements){db.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());db.exec('COMMIT');return results;}catch(e){db.exec('ROLLBACK');throw e;}}}};
 let calls=0;const originalFetch=globalThis.fetch;
 globalThis.fetch=async(url,init)=>{
  calls++;

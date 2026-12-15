@@ -2,7 +2,8 @@
   // Retained diagnostic configuration. The release helper uses a temporary
   // edge Worker after both development proxy modes failed production proof.
   "name": "botgo-release-transfer",
-  "account_id": "e34685eb42587931743b7aae6b38921e",
+  // Set the real Cloudflare account_id via CLOUDFLARE_ACCOUNT_ID at runtime. Do not commit it.
+  "account_id": "00000000000000000000000000000000",
   "compatibility_date": "2026-08-25",
   "workers_dev": false,
   "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "botgo-desktop-releases", "preview_bucket_name": "botgo-desktop-releases", "remote": true }]

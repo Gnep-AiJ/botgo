@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {createWebChatRuntime} from './fixtures/web-chat-runtime.mjs';
 import {citedAnswer} from '../worker/src/web-search.js';
-const require=createRequire(import.meta.url),{chromium}=require('C:/Users/49978/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const require=createRequire(import.meta.url),{chromium}=require(process.env.BOTGO_PLAYWRIGHT_PATH||'playwright');
 const output=process.env.BOTGO_SEARCH_ARTIFACT_DIR||'artifacts/verification/web-chat/native-search';fs.mkdirSync(output,{recursive:true});const runtime=await createWebChatRuntime({searchFixture:true});
 const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'});
 try{

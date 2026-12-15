@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createWebChatRuntime } from './fixtures/web-chat-runtime.mjs';
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.BOTGO_PLAYWRIGHT_PATH || 'C:/Users/49978/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const { chromium } = require(process.env.BOTGO_PLAYWRIGHT_PATH || 'playwright');
 const output = path.resolve('artifacts/verification/web-chat');
 fs.mkdirSync(output, { recursive: true });
 fs.writeFileSync(path.join(output, 'integration-result.json'), JSON.stringify({ passed: false, state: 'running' }, null, 2));
