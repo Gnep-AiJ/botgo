@@ -181,11 +181,12 @@
 .shop-guide li::marker { color: #3475a0; font-weight: 750; }
 .shop-guide li span { display: block; color: var(--muted); font-size: .83rem; }
 .shop-order-rows { margin: 0; padding: 0; list-style: none; }
-.shop-order-row { display: flex; align-items: center; gap: 10px 16px; padding: 12px 0; }
+.shop-order-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 0; }
 .shop-order-row:first-child { padding-top: 0; }
 .shop-order-row:last-child { padding-bottom: 0; }
 .shop-order-row + .shop-order-row { border-top: 1px solid #dbeaf4; }
-.shop-order-details { min-width: 0; flex: 1; }
+.shop-order-details { min-width: 0; flex: 1 1 220px; }
+#manage-rows .shop-order-details { flex-basis: 260px; }
 .shop-order-details small { display: block; color: var(--muted); overflow-wrap: anywhere; }
 .shop-order-amount { font-variant-numeric: tabular-nums; font-size: .92rem; }
 .shop-footer { max-width: 1256px; }
@@ -261,6 +262,17 @@
 .shop-card-code { margin: 0; overflow-wrap: anywhere; padding: 15px 17px; background: #edf5fc; border-radius: 12px; font: 650 1rem/1.6 ui-monospace, monospace; }
 #delivery-status:not([hidden]) { margin-top: 9px; }
 .shop-admin-links { margin-bottom: 18px; }
+.shop-supplier-balance {
+  margin-right: auto;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #e9f4fd;
+  border: 1px solid #c5dff2;
+  color: #11476b;
+  font-size: .86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .shop-admin-form { display: grid; gap: 14px; margin-top: 20px; padding: 16px; border-radius: 14px; background: #edf5fb; }
 .shop-admin-form .shop-dialog-actions { margin-top: 0; }
 #manage-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

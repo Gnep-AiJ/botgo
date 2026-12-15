@@ -2,7 +2,19 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const money = cents => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(cents / 100);
-  const orderStates = { paid: '待发货', purchasing: '采购中', delivered: '已发货', refunded: '已退回余额' };
+  const orderStates = { paid: '待处理', purchasing: '自动出货中', delivered: '已发货', refunded: '已退回余额' };
+  const failureLabels = {
+    upstream_balance: '上游余额不足',
+    stock: '上游缺货',
+    upstream_permission: '上游权限或限额受限',
+    supplier_busy: '上游限流',
+    upstream_timeout: '上游响应超时（待核对）',
+    upstream_uncertain: '上游结果待核对',
+    upstream_unpaid: '上游订单未完成支付',
+    account_busy: '上游并发繁忙（待核对）',
+    idempotency_conflict: '请求号冲突（待核对）',
+    upstream_rejected: '上游拒绝出货',
+  };
   const cardStates = {
     valid: '卡密可用，请前往兑换页。',
     processing: '兑换处理中，正在更新卡密状态…',
@@ -26,7 +38,7 @@
   async function api(path, data) {
     const response = await fetch('/api' + path, {
       credentials: 'same-origin',
-      signal: AbortSignal.timeout(18_000),
+      signal: AbortSignal.timeout(25_000),
       ...(data === undefined ? {} : {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -38,6 +50,8 @@
       const error = new Error(result.error || '请求暂未完成，请稍后重试。');
       error.status = response.status;
       error.support = result.support === true || response.status >= 500;
+      error.refunded = result.refunded === true;
+      error.order = result.order || null;
       throw error;
     }
     return result;
@@ -114,12 +128,19 @@
     const time = String(order.createdAt).replace(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}).*$/, '$1 $2 UTC');
     details.append(element('strong', '', order.productName), element('small', '', (admin ? order.email + ' · ' : '') + time));
     if (admin && order.supplierOrder) details.append(element('small', '', '上游单号 ' + order.supplierOrder));
-    const state = element('span', 'shop-order-state', orderStates[order.state]);
+    if (admin && order.failureReason) {
+      details.append(element('small', '', '原因：' + (failureLabels[order.failureReason] || order.failureReason)));
+    }
+    const state = element('span', 'shop-order-state', orderStates[order.state] || order.state);
     state.dataset.state = order.state;
     row.append(details, state, element('strong', 'shop-order-amount', money(order.amountCents)));
     if (!admin && order.state === 'delivered') row.append(button('查看卡密', event => revealCard(order.id, event.currentTarget)));
-    if (!admin && (order.state === 'paid' || order.state === 'purchasing')) {
-      row.append(button('联系管理员', () => openSupport('订单已付款，正在等待发货。', order.id), 'quiet'));
+    if (!admin && order.state === 'purchasing') {
+      row.append(button('同步状态', () => loadOrders()));
+      row.append(button('联系管理员', () => openSupport('订单正在同步上游出货结果。', order.id), 'quiet'));
+    }
+    if (!admin && order.state === 'paid') {
+      row.append(button('联系管理员', () => openSupport('订单已付款，正在等待处理。', order.id), 'quiet'));
     }
     return row;
   }
@@ -160,19 +181,21 @@
     const ready = walletStatus === 'ready';
     const insufficient = ready && (wallet.availableCents < checkout.product.priceCents || checkout.needsFunds);
     const canContinue = ready && !insufficient && !checkout.complete && !checkout.pending;
+    const delivered = Boolean(checkout.complete && checkout.order?.state === 'delivered');
     $('checkout-balance').textContent = ready ? '可用 ' + money(wallet.availableCents) : '';
     $('checkout-continue').hidden = checkout.complete || insufficient || walletStatus === 'guest';
     $('checkout-continue').disabled = !canContinue;
     $('checkout-recharge').hidden = checkout.complete || !insufficient;
     $('checkout-login').hidden = checkout.complete || walletStatus !== 'guest';
+    $('checkout-view-card').hidden = !delivered;
     $('checkout-orders').hidden = !checkout.complete;
     $('policy-pay').disabled = !canContinue;
-    $('policy-pay').textContent = checkout.pending ? '正在支付…' : '同意并支付 ' + money(checkout.product.priceCents);
-    for (const button of policyDialog.querySelectorAll('[data-close]')) button.disabled = checkout.pending;
+    $('policy-pay').textContent = checkout.pending ? '正在自动出货…' : '同意并支付 ' + money(checkout.product.priceCents);
+    for (const btn of policyDialog.querySelectorAll('[data-close]')) btn.disabled = checkout.pending;
   }
 
   function openCheckout(product) {
-    checkout = { product, pending: false, complete: false, needsFunds: false };
+    checkout = { product, pending: false, complete: false, needsFunds: false, order: null };
     $('checkout-product').textContent = product.name;
     $('checkout-price').textContent = money(product.priceCents);
     message('checkout-status', '');
@@ -212,6 +235,15 @@
     return id;
   }
 
+  function clearActionId(selection) {
+    const key = actionKey(selection.product);
+    if (pendingActions.get(key) === selection.actionId) pendingActions.delete(key);
+    try {
+      if (sessionStorage.getItem(key) === selection.actionId) sessionStorage.removeItem(key);
+    } catch {}
+    selection.actionId = null;
+  }
+
   $('checkout-form').addEventListener('submit', event => {
     event.preventDefault();
     if (checkout && !$('checkout-continue').disabled) openPolicy(true);
@@ -229,20 +261,31 @@
       const { order } = await api('/shop/orders', {
         productId: product.id, amountCents: product.priceCents, actionId: retryId(selection), accepted: true,
       });
-      const key = actionKey(product);
-      if (pendingActions.get(key) === selection.actionId) pendingActions.delete(key);
-      try {
-        if (sessionStorage.getItem(key) === selection.actionId) sessionStorage.removeItem(key);
-      } catch {}
-      selection.complete = true;
+      selection.order = order;
+      if (order.state === 'delivered' || order.state === 'refunded') clearActionId(selection);
       if (checkout === selection) {
         policyDialog.close();
-        message('checkout-status', order.state === 'paid' ? '已付款，等待发货。' : '订单已确认。');
+        if (order.state === 'delivered') {
+          selection.complete = true;
+          message('checkout-status', '支付成功，卡密已自动发放！');
+        } else if (order.state === 'purchasing') {
+          selection.complete = true;
+          message('checkout-status', '已扣款，正在同步上游出货结果，请稍后刷新「我的订单」。');
+        } else if (order.state === 'refunded') {
+          message('checkout-status', '上游未能出货，已自动退回 BotGo 余额，请重试。', true);
+        } else {
+          selection.complete = true;
+          message('checkout-status', '订单已确认。');
+        }
       }
     } catch (error) {
+      if (error.refunded) clearActionId(selection);
       if (checkout === selection) {
         selection.needsFunds = error.status === 402;
-        if (error.status === 401 || selection.needsFunds) {
+        if (error.refunded) {
+          policyDialog.close();
+          message('checkout-status', error.message, true);
+        } else if (error.status === 401 || selection.needsFunds) {
           policyDialog.close();
           message('checkout-status', error.message, true);
         } else if (error.support) {
@@ -265,7 +308,7 @@
     if (checkout?.pending) event.preventDefault();
   });
 
-  async function revealCard(id, trigger) {
+  async function revealCard(id, trigger, statusId = 'orders-status') {
     const read = ++cardRead;
     trigger.disabled = true;
     try {
@@ -273,9 +316,10 @@
       if (read !== cardRead) return;
       $('delivery-code').textContent = code;
       message('delivery-status', '');
+      if (checkoutDialog.open) checkoutDialog.close();
       $('delivery-dialog').showModal();
     } catch (error) {
-      if (read === cardRead) message('orders-status', error.message, true);
+      if (read === cardRead) message(statusId, error.message, true);
     } finally {
       trigger.disabled = false;
     }
@@ -320,19 +364,23 @@
   function prepareManage(order, action) {
     adminAction = { id: order.id, action };
     $('manage-form').reset();
-    $('manage-form-title').textContent = (action === 'refund' ? '退回 ' + money(order.amountCents) + ' 至 BotGo 余额？' : '为 ' + order.productName + ' 发货');
+    $('manage-form-title').textContent = (action === 'refund' ? '退回 ' + money(order.amountCents) + ' 至 BotGo 余额？' : '手动补录 ' + order.productName + ' 卡密');
     $('manage-fields').hidden = action !== 'deliver';
     $('supplier-order').required = $('supplier-card').required = action === 'deliver';
-    $('manage-submit').textContent = action === 'refund' ? '确认退款' : '确认发货';
+    $('manage-submit').textContent = action === 'refund' ? '确认退款' : '确认补录发货';
     $('manage-form').hidden = false;
     (action === 'refund' ? $('manage-submit') : $('supplier-order')).focus();
   }
 
   function manageRow(order) {
     const row = orderRow(order, true);
-    if (order.state === 'paid') row.append(button('认领', event => manageOrder({ id: order.id, action: 'claim' }, {}, event.currentTarget)));
-    if (order.state === 'purchasing' && order.assignedToMe) row.append(button('发货', () => prepareManage(order, 'deliver')));
-    if (order.state === 'paid' || (order.state === 'purchasing' && order.assignedToMe)) {
+    if (order.state === 'paid' || order.state === 'purchasing') {
+      if (order.hasUpstreamRequest || order.supplierOrder) {
+        row.append(button('同步查单', event => manageOrder({ id: order.id, action: 'sync' }, {}, event.currentTarget)));
+      }
+      row.append(button(order.hasUpstreamRequest ? '重试自动下单' : '自动下单',
+        event => manageOrder({ id: order.id, action: 'retry' }, {}, event.currentTarget), 'primary'));
+      row.append(button('手动补录', () => prepareManage(order, 'deliver')));
       row.append(button('退款', () => prepareManage(order, 'refund'), 'quiet'));
     }
     return row;
@@ -342,8 +390,18 @@
     const read = ++manageRead;
     message('manage-status', '正在读取订单…');
     try {
-      const { orders, supplierPortalUrl } = await api('/admin/shop/orders');
+      const { orders, supplierPortalUrl, supplierBalanceCents } = await api('/admin/shop/orders');
       if (read !== manageRead || !manageDialog.open) return;
+      const balanceEl = $('manage-balance');
+      if (balanceEl) {
+        if (typeof supplierBalanceCents === 'number') {
+          balanceEl.textContent = '上游余额 ' + money(supplierBalanceCents);
+          balanceEl.hidden = false;
+        } else {
+          balanceEl.textContent = '';
+          balanceEl.hidden = true;
+        }
+      }
       const supplier = $('manage-supplier');
       if (supplier && typeof supplierPortalUrl === 'string' && /^https:\/\//.test(supplierPortalUrl)) {
         supplier.href = supplierPortalUrl;
@@ -353,7 +411,7 @@
         supplier.hidden = true;
       }
       $('manage-rows').replaceChildren(...orders.map(manageRow));
-      message('manage-status', ok || (orders.length ? '' : '暂无发货订单。'));
+      message('manage-status', ok || (orders.length ? '' : '暂无订单。'));
     } catch (error) {
       if (read !== manageRead || !manageDialog.open) return;
       $('manage-rows').replaceChildren();
@@ -367,9 +425,15 @@
     trigger.disabled = true;
     message('manage-status', '正在处理…');
     try {
-      await api('/admin/shop/orders/' + operation.id + '/' + operation.action, data);
+      const result = await api('/admin/shop/orders/' + operation.id + '/' + operation.action, data);
       resetManageForm();
-      await Promise.all([loadOrders(), loadManage({ claim: '已认领，请到上游商城采购。', deliver: '已发货。', refund: '已退回 BotGo 余额。' }[operation.action])]);
+      const fallback = {
+        sync: '已同步上游订单状态。',
+        retry: '上游自动下单成功，卡密已发放。',
+        deliver: '已手动补录发货。',
+        refund: '已退回 BotGo 余额。',
+      }[operation.action] || '操作已完成。';
+      await Promise.all([loadOrders(), loadManage(result.message || fallback)]);
     } catch (error) {
       message('manage-status', error.message, true);
     } finally {
@@ -395,14 +459,16 @@
     manageRead++;
     resetManageForm();
     $('manage-rows').replaceChildren();
+    const balanceEl = $('manage-balance');
+    if (balanceEl) { balanceEl.textContent = ''; balanceEl.hidden = true; }
     const supplier = $('manage-supplier');
     if (supplier) { supplier.removeAttribute('href'); supplier.hidden = true; }
   });
 
   for (const dialog of document.querySelectorAll('.shop-dialog')) {
     dialog.querySelector('.shop-dialog-head').prepend(brandMark.cloneNode(true));
-    for (const button of dialog.querySelectorAll('[data-close]')) {
-      button.addEventListener('click', () => dialog.close());
+    for (const btn of dialog.querySelectorAll('[data-close]')) {
+      btn.addEventListener('click', () => dialog.close());
     }
   }
   for (const trigger of document.querySelectorAll('[data-shop-policy]')) {
@@ -412,6 +478,9 @@
   $('open-support').addEventListener('click', () => openSupport());
   $('open-orders').addEventListener('click', openOrders);
   $('refresh-orders').addEventListener('click', loadOrders);
+  $('checkout-view-card').addEventListener('click', () => {
+    if (checkout?.order?.id) revealCard(checkout.order.id, $('checkout-view-card'), 'checkout-status');
+  });
   $('checkout-orders').addEventListener('click', () => {
     checkoutDialog.close();
     openOrders();

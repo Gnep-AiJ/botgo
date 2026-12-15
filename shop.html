@@ -25,7 +25,7 @@
           <span class="shop-brand-mark" aria-hidden="true"><img src="./assets/shop-chatgpt-logo.png" width="554" height="554" alt=""></span>
           <h1 id="shop-title">GPT 订阅商城</h1>
         </div>
-        <p>购买 ChatGPT 卡密，自助兑换。</p>
+        <p>购买 ChatGPT 卡密，付款自动发卡，自助兑换。</p>
         <div class="shop-actions shop-hero-actions">
           <button class="shop-button shop-button--secondary" type="button" data-shop-policy aria-haspopup="dialog">购买须知</button>
           <button class="shop-button shop-button--secondary" type="button" id="open-orders" aria-haspopup="dialog">我的订单</button>
@@ -104,7 +104,7 @@
       <div class="shop-actions shop-dialog-actions">
         <a class="shop-button shop-button--primary" id="order-login" href="./index.html?panel=account" target="_blank" rel="noopener" hidden>登录查看订单</a>
         <button class="shop-button shop-button--secondary" id="refresh-orders" type="button" hidden>刷新订单</button>
-        <button class="shop-button shop-button--secondary" id="manage-orders" type="button" aria-haspopup="dialog" hidden>管理发货</button>
+        <button class="shop-button shop-button--secondary" id="manage-orders" type="button" aria-haspopup="dialog" hidden>订单管理</button>
       </div>
     </div>
   </dialog>
@@ -145,13 +145,14 @@
         <strong id="checkout-product"></strong><strong id="checkout-price"></strong>
         <span>订阅时长 · 1 个月</span><span id="checkout-balance"></span>
       </div>
-      <p class="shop-inline-note">付款后进入待发货。卡密可在「我的订单」查看。</p>
+      <p class="shop-inline-note">付款后系统自动下单并即时发放卡密；若上游出货失败将自动退回 BotGo 余额。</p>
       <p class="shop-status" id="checkout-status" role="status" hidden></p>
       <div class="shop-actions shop-dialog-actions">
         <button class="shop-button shop-button--primary" id="checkout-continue" type="submit" aria-haspopup="dialog" disabled>确认购买</button>
         <a class="shop-button shop-button--primary" id="checkout-recharge" href="./index.html?panel=recharge" target="_blank" rel="noopener" hidden>去充值 ↗</a>
         <a class="shop-button shop-button--primary" id="checkout-login" href="./index.html?panel=account" target="_blank" rel="noopener" hidden>去登录 ↗</a>
-        <button class="shop-button shop-button--primary" id="checkout-orders" type="button" aria-haspopup="dialog" hidden>查看我的订单</button>
+        <button class="shop-button shop-button--primary" id="checkout-view-card" type="button" hidden>立即查看卡密</button>
+        <button class="shop-button shop-button--secondary" id="checkout-orders" type="button" aria-haspopup="dialog" hidden>查看我的订单</button>
       </div>
     </form>
   </dialog>
@@ -173,16 +174,17 @@
 
   <dialog class="shop-dialog shop-dialog--wide" id="manage-dialog" aria-labelledby="manage-title">
     <div class="shop-dialog-head">
-      <h2 id="manage-title">发货管理</h2>
-      <button class="shop-close" data-close type="button" aria-label="关闭发货管理">×</button>
+      <h2 id="manage-title">订单管理</h2>
+      <button class="shop-close" data-close type="button" aria-label="关闭订单管理">×</button>
     </div>
     <div class="shop-dialog-body">
       <div class="shop-admin-links">
+        <span class="shop-supplier-balance" id="manage-balance" hidden></span>
         <a class="shop-button shop-button--secondary" id="manage-supplier" target="_blank" rel="noopener noreferrer" hidden>打开上游商城 ↗</a>
         <button class="shop-button shop-button--secondary" id="manage-refresh" type="button">刷新</button>
       </div>
-      <p class="shop-status" id="manage-status" role="status">正在读取待发货订单…</p>
-      <ul class="shop-order-rows" id="manage-rows" aria-label="待发货订单"></ul>
+      <p class="shop-status" id="manage-status" role="status">正在读取订单…</p>
+      <ul class="shop-order-rows" id="manage-rows" aria-label="商城订单"></ul>
       <form class="shop-admin-form" id="manage-form" hidden>
         <strong id="manage-form-title"></strong>
         <div id="manage-fields">
